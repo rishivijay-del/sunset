@@ -10,6 +10,7 @@ import type { Agentia } from '../adapters/agentia.js'
 import type { Reference } from '../core/referenceFinder.js'
 import { changedLineCount, renderDiff } from '../util/diff.js'
 import { choose, color } from '../util/index.js'
+import { clean, within } from '../util/safe.js'
 
 export interface PatchOutcome {
   file: string
@@ -40,12 +41,12 @@ export function buildPatchPrompt(ref: Reference, content: string, qualified: str
 export function extractPatchedFile(answer: string): { content?: string; explanation: string } {
   const s = answer.indexOf(START)
   const e = answer.lastIndexOf(END)
-  if (s < 0 || e < 0 || e <= s) return { explanation: answer.trim().slice(0, 300) }
+  if (s < 0 || e < 0 || e <= s) return { explanation: clean(answer.trim(), 300) }
   const content = answer
     .slice(s + START.length, e)
     .replace(/^\r?\n/, '')
     .replace(/\r?\n$/, '')
-  return { content: content.endsWith('\n') ? content : content + '\n', explanation: answer.slice(e + END.length).trim().slice(0, 300) }
+  return { content: content.endsWith('\n') ? content : content + '\n', explanation: clean(answer.slice(e + END.length).trim(), 300) }
 }
 
 /** Deterministic rename used by merge plans (no AI needed). */
@@ -63,7 +64,7 @@ export async function proposeAndApply(
 ): Promise<PatchOutcome[]> {
   const out: PatchOutcome[] = []
   for (const ref of refs) {
-    const path = join(root, ref.file)
+    const path = within(root, ref.file, 'reference file')
     const before = readFileSync(path, 'utf8')
     let after: string | undefined
     let explanation = ''

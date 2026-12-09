@@ -110,6 +110,24 @@ Phases can only run in order; every gate is enforced in code (`src/core/plan.ts`
 phrase (never `--yes`). Retire refuses to start while quarantine signals exist, before the quarantine ends, or
 without a proven capsule. Exit code `2` means a safety gate stopped the command. Backups never go to Git.
 
+## Security
+
+Sunset treats every input as untrusted: command-line arguments, `.sunset.json`, plan and capsule files on disk,
+and text that comes back from Salesforce, Copado and the AI agents. Since v0.2.0:
+
+- **No SOQL injection.** Object and field names must be valid API names, IDs must be 15/18-character Salesforce IDs,
+  and every string or date literal is escaped (`src/util/safe.ts`).
+- **No path traversal.** Every file Sunset reads, writes, restores or deletes is resolved inside the repo or the
+  `.sunset/` folder; plan and capsule IDs can't contain `..` or slashes, and tampered manifests are rejected.
+- **No argument or command injection.** Child processes run without a shell, only `agentia`, `sf` and `git` can be
+  started, and branch names, aliases and Git refs can never be read as options.
+- **Validated input.** Story names, environment names, numeric flags and the whole config are checked before use.
+- **Clean output.** Terminal escape sequences and control characters are stripped from anything printed or written to
+  reports, so a value from an org can't forge log lines.
+- **Bounded work.** File sizes, file counts, query lists, prompts and agent answers have upper limits.
+
+`test/security.test.ts` covers each of these. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
 ## Salesforce facts Sunset respects
 
 - Deploying a permission set without a field entry does **not** revoke access; quarantine deploys explicit `false`.

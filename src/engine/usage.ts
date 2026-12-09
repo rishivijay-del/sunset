@@ -3,6 +3,7 @@
  * Produces a SAFE / CAUTION / BLOCKED verdict with plain-English reasons.
  */
 import type { Salesforce } from '../adapters/salesforce.js'
+import { apiName, cleanLine, intInRange, isApiName, soqlDateTime, soqlIn, soqlString } from '../util/safe.js'
 
 export interface UsageFacts {
   env: string
@@ -90,6 +91,9 @@ export function analyzeUsage(
   recentDays: number,
   ignoreWritesBefore?: string, // ISO datetime: ignore edits from a known bulk load/migration before this moment
 ): UsageFacts {
+  apiName(object, 'object name')
+  apiName(field, 'field name')
+  recentDays = intInRange(recentDays, 1, 3650, 'usage.recentDays')
   const notes: string[] = []
   const describe = sf.describe(env.sfAlias, object)
   const meta = (describe?.fields ?? []).find((f: any) => String(f.name).toLowerCase() === field.toLowerCase())
@@ -105,14 +109,14 @@ export function analyzeUsage(
   let lastWrittenBy: string | undefined
   let recentPopulatedWrites = 0
 
-  const after = ignoreWritesBefore ? ` AND LastModifiedDate > ${new Date(ignoreWritesBefore).toISOString().slice(0, 19)}Z` : ''
+  const after = ignoreWritesBefore ? ` AND LastModifiedDate > ${soqlDateTime(ignoreWritesBefore)}` : ''
   if (ignoreWritesBefore) notes.push(`Edits before ${ignoreWritesBefore} are ignored (usage.ignoreWritesBefore), e.g. a bulk data load.`)
   if (filterable) {
     populated = sf.count(env.sfAlias, `SELECT COUNT() FROM ${object} WHERE ${nonNull(field, fieldType)}`)
     if (populated > 0) {
       const latest = sf.query(env.sfAlias, `SELECT LastModifiedDate, LastModifiedBy.Name FROM ${object} WHERE ${nonNull(field, fieldType)}${after} ORDER BY LastModifiedDate DESC LIMIT 1`)
       lastWritten = latest.records[0]?.LastModifiedDate
-      lastWrittenBy = latest.records[0]?.LastModifiedBy?.Name
+      lastWrittenBy = latest.records[0]?.LastModifiedBy?.Name ? cleanLine(latest.records[0].LastModifiedBy.Name, 120) : undefined
       recentPopulatedWrites = sf.count(env.sfAlias, `SELECT COUNT() FROM ${object} WHERE ${nonNull(field, fieldType)} AND LastModifiedDate = LAST_N_DAYS:${recentDays}${after}`)
     }
     notes.push('Last-written dates use the record LastModifiedDate, which changes on any edit; field history (if tracked) is more precise.')
@@ -122,7 +126,7 @@ export function analyzeUsage(
     const withValue = sample.records.filter((r: any) => r[field] !== null && r[field] !== undefined && r[field] !== '')
     populated = Math.round((withValue.length / Math.max(1, sample.records.length)) * totalRecords)
     lastWritten = withValue[0]?.LastModifiedDate
-    lastWrittenBy = withValue[0]?.LastModifiedBy?.Name
+    lastWrittenBy = withValue[0]?.LastModifiedBy?.Name ? cleanLine(withValue[0].LastModifiedBy.Name, 120) : undefined
     recentPopulatedWrites = withValue.filter((r: any) => new Date(r.LastModifiedDate) >= isoDaysAgo(recentDays)).length
     notes.push(`${fieldType} fields cannot be filtered in SOQL, so usage was estimated from the 2,000 most recently modified records.`)
   }
@@ -130,8 +134,8 @@ export function analyzeUsage(
   let historyTracked = false
   let lastHistoryChange: string | undefined
   try {
-    const hAfter = ignoreWritesBefore ? ` AND CreatedDate > ${new Date(ignoreWritesBefore).toISOString().slice(0, 19)}Z` : ''
-    const h = sf.query(env.sfAlias, `SELECT CreatedDate FROM ${historyObject(object)} WHERE Field = '${field}'${hAfter} ORDER BY CreatedDate DESC LIMIT 1`)
+    const hAfter = ignoreWritesBefore ? ` AND CreatedDate > ${soqlDateTime(ignoreWritesBefore)}` : ''
+    const h = sf.query(env.sfAlias, `SELECT CreatedDate FROM ${historyObject(object)} WHERE Field = ${soqlString(field)}${hAfter} ORDER BY CreatedDate DESC LIMIT 1`)
     historyTracked = true
     lastHistoryChange = h.records[0]?.CreatedDate
   } catch {
@@ -139,12 +143,13 @@ export function analyzeUsage(
   }
 
   const reports: { name: string; lastRunDate?: string }[] = []
-  const devNames = reportNames.map((n) => n.split('/').pop() ?? n).filter(Boolean)
+  // Only real developer names reach the query; anything else from a file name is skipped.
+  const devNames = [...new Set(reportNames.map((n) => n.split('/').pop() ?? n).filter(isApiName))].slice(0, 200)
   if (devNames.length) {
     try {
-      const inList = devNames.map((n) => `'${n.replace(/'/g, "\\'")}'`).join(',')
+      const inList = soqlIn(devNames)
       const r = sf.query(env.sfAlias, `SELECT DeveloperName, Name, LastRunDate FROM Report WHERE DeveloperName IN (${inList})`)
-      for (const rec of r.records) reports.push({ name: rec.Name ?? rec.DeveloperName, lastRunDate: rec.LastRunDate ?? undefined })
+      for (const rec of r.records) reports.push({ name: cleanLine(rec.Name ?? rec.DeveloperName, 120), lastRunDate: rec.LastRunDate ?? undefined })
     } catch {
       notes.push('Could not read Report.LastRunDate.')
     }

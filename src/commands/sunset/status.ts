@@ -1,5 +1,6 @@
 import { Args } from '@oclif/core'
 import { listPlans, loadPlan } from '../../core/plan.js'
+import { stateId } from '../../util/safe.js'
 import { color, icon } from '../../util/index.js'
 import { SunsetCommand } from '../../util/command.js'
 
@@ -18,7 +19,7 @@ export default class Status extends SunsetCommand {
       for (const p of plans) this.log(`${p.id}  ${p.targets.map((t) => t.qualified).join(', ')}  ${p.phases.map((x) => `${x.name}:${paint(x.status)}`).join(' ')}`)
       return
     }
-    const plan = loadPlan(cfg.stateDir, args.plan)
+    const plan = loadPlan(cfg.stateDir, stateId(args.plan))
     this.log(`\n${color.bold(`${icon.sun}  ${plan.id}`)} (${plan.kind}) ${plan.targets.map((t) => `${t.qualified} [${t.verdict ?? '?'}]`).join(', ')}\n`)
     for (const p of plan.phases) {
       this.log(`${color.bold(p.name.padEnd(11))} ${paint(p.status).padEnd(12)} ${p.storyName ?? color.dim('no story')}`)

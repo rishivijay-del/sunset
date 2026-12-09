@@ -1,5 +1,6 @@
 import { Args, Flags } from '@oclif/core'
 import { Agentia } from '../../adapters/agentia.js'
+import { apiName, intInRange } from '../../util/safe.js'
 import { investigate } from '../../engine/investigator.js'
 import { createPlan } from '../../engine/phases.js'
 import { scanObject } from '../../engine/scanReport.js'
@@ -20,8 +21,11 @@ export default class Campaign extends SunsetCommand {
   async run() {
     const { args, flags } = await this.parse(Campaign)
     const cfg = this.init0(flags)
+    apiName(args.object, 'object name')
+    intInRange(flags.top, 1, 50, '--top')
+    intInRange(flags['min-score'], 0, 100, '--min-score')
     const names = flags.fields
-      ? flags.fields.split(',').map((f) => f.trim())
+      ? flags.fields.split(',').map((f) => apiName(f.trim(), 'field name')).slice(0, 50)
       : scanObject(cfg, args.object, {}).candidates.filter((c) => c.score >= flags['min-score']).slice(0, flags.top).map((c) => c.field)
     if (!names.length) this.error('No fields matched. Lower --min-score or pass --fields.')
     const invs = names.map((n) => investigate(cfg, `${args.object}.${n}`))

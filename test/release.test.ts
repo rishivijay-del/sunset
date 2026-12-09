@@ -16,7 +16,7 @@ const g = (...a: string[]) => spawnSync('git', a, { cwd: root, encoding: 'utf8' 
 g('init', '-q', '-b', 'dev1-sfp'); g('config', 'user.email', 'a@b.c'); g('config', 'user.name', 'T')
 writeFileSync(join(root, 'f.txt'), 'one\n'); g('add', '-A'); g('commit', '-q', '-m', 'init')
 writeFileSync(join(root, 'f.txt'), 'local edit\n') // uncommitted tracked change
-writeFileSync(join(root, '.sunset.json'), JSON.stringify({ pipelineId: 'P', environments: [{ name: 'Dev1-SFP', sfAlias: 'd' }, { name: 'INT-SFP', sfAlias: 'i' }] }))
+writeFileSync(join(root, '.sunset.json'), JSON.stringify({ pipelineId: 'a0Whm000000JIXVEA4', environments: [{ name: 'Dev1-SFP', sfAlias: 'd' }, { name: 'INT-SFP', sfAlias: 'i' }] }))
 const cfg = loadConfig(root)
 
 const calls: string[] = []
@@ -34,7 +34,7 @@ setExecutor((bin, args, opts) => {
     if (key === 'cicd promotion list') {
       polls++
       const status = polls < 2 ? 'In Progress' : 'Completed'
-      return { code: 0, stderr: '', stdout: JSON.stringify({ result: [{ id: 'a17', name: 'P00001', status, sourceEnvironmentName: 'Dev1-SFP', destinationEnvironmentName: 'INT-SFP', lastPromotionExecutionStatus: 'Successful', lastDeploymentExecutionStatus: polls < 2 ? '' : 'Successful' }] }) }
+      return { code: 0, stderr: '', stdout: JSON.stringify({ result: [{ id: 'a17hm00000dgYoaAAE', name: 'P00001', status, sourceEnvironmentName: 'Dev1-SFP', destinationEnvironmentName: 'INT-SFP', lastPromotionExecutionStatus: 'Successful', lastDeploymentExecutionStatus: polls < 2 ? '' : 'Successful' }] }) }
     }
     return { code: 1, stdout: '', stderr: 'unexpected ' + key }
   }
@@ -42,7 +42,7 @@ setExecutor((bin, args, opts) => {
   return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }
 })
 
-await submitAndWait({ cfg, agentia: new Agentia(cfg), sf: new Salesforce(), git: new Git(root) }, { id: 'a1v', name: 'a1vhm0000009YLpAAM' }, 'INT-SFP', 1, 10)
+await submitAndWait({ cfg, agentia: new Agentia(cfg), sf: new Salesforce(), git: new Git(root) }, { id: 'a1vhm0000009YLpAAM', name: 'US-0000025' }, 'INT-SFP', 1, 10)
 assert.deepEqual(calls.slice(0, 2), ['cicd work set', 'cicd work submit'])
 assert.equal(readFileSync(join(root, 'f.txt'), 'utf8'), 'local edit\n', 'local edit restored')
 assert.ok(polls >= 2)
@@ -58,6 +58,6 @@ setExecutor((bin, args, opts) => {
   const r = spawnSync(bin, args, { cwd: opts.cwd, encoding: 'utf8' })
   return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }
 })
-await assert.rejects(submitAndWait({ cfg, agentia: new Agentia(cfg), sf: new Salesforce(), git: new Git(root) }, { id: 'a1v', name: 'a1v' }, 'UAT-SFP', 1, 10), /Failed/)
+await assert.rejects(submitAndWait({ cfg, agentia: new Agentia(cfg), sf: new Salesforce(), git: new Git(root) }, { id: 'a1vhm0000009YLpAAM', name: 'US-0000025' }, 'UAT-SFP', 1, 10), /Failed/)
 resetExecutor()
 console.log('release: ok')

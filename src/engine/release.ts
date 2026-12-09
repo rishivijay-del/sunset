@@ -19,6 +19,7 @@ import { copyFileSync, existsSync, mkdirSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { run } from '../core/runner.js'
+import { gitRef, storyRef, within } from '../util/safe.js'
 import { color, confirm, icon, pick, typedConfirm } from '../util/index.js'
 
 export interface ReleaseDeps {
@@ -111,7 +112,7 @@ export function featureBranchExists(d: ReleaseDeps, storyName: string): boolean 
 /** Commit exactly these working-tree files onto feature/<story> via a temporary worktree (current checkout untouched). */
 export function pushFilesToFeatureBranch(d: ReleaseDeps, storyName: string, files: string[], message: string) {
   const { cfg } = d
-  const branch = `${cfg.featureBranchPrefix}${storyName}`
+  const branch = gitRef(`${cfg.featureBranchPrefix}${storyRef(storyName)}`, 'feature branch')
   const remote = cfg.gitRemote
   const mainBranch = cfg.environments.find((e) => e.isProduction)?.branch ?? 'main'
   run('git', ['fetch', remote], { cwd: cfg.root, allowFail: true })
@@ -121,8 +122,8 @@ export function pushFilesToFeatureBranch(d: ReleaseDeps, storyName: string, file
   run('git', ['worktree', 'add', '-B', branch, wt, base], { cwd: cfg.root })
   try {
     for (const f of files) {
-      const src = join(cfg.root, f)
-      const dest = join(wt, f)
+      const src = within(cfg.root, f, 'changed file')
+      const dest = within(wt, f, 'changed file')
       if (existsSync(src)) {
         mkdirSync(dirname(dest), { recursive: true })
         copyFileSync(src, dest)

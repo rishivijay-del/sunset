@@ -7,6 +7,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runJson } from '../core/runner.js'
+import { apiName, orgAlias, sfId } from '../util/safe.js'
 import { ensureDir } from '../util/index.js'
 
 export interface DeployOutcome {
@@ -50,6 +51,7 @@ export class Salesforce {
   }
 
   describe(alias: string, object: string): any {
+    apiName(object, 'object name')
     return runJson(this.bin, ['sobject', 'describe', '-s', object, '-o', alias, '--json']).data?.result
   }
 
@@ -62,6 +64,7 @@ export class Salesforce {
 
   /** Bulk upsert on Id (used by restore). */
   upsertCsv(alias: string, object: string, file: string): any {
+    apiName(object, 'object name')
     return runJson(this.bin, ['data', 'upsert', 'bulk', '-s', object, '-f', file, '-i', 'Id', '-o', alias, '--wait', '30', '--json'], {
       timeoutMs: 45 * 60_000,
     }).data
@@ -99,6 +102,8 @@ export class Salesforce {
 
   /** Validate a standalone field definition from a capsule (proves it can be redeployed). */
   validateFieldDefinition(alias: string, object: string, field: string, fieldXml: string, apiVersion: string): DeployOutcome {
+    apiName(object, 'object name')
+    apiName(field, 'field name')
     const dir = mkdtempSync(join(tmpdir(), 'sunset-proof-'))
     writeFileSync(join(dir, 'sfdx-project.json'), JSON.stringify({ packageDirectories: [{ path: 'force-app', default: true }], sourceApiVersion: apiVersion }))
     const fieldDir = join(dir, 'force-app', 'main', 'default', 'objects', object, 'fields')
@@ -112,10 +117,11 @@ export class Salesforce {
   }
 
   deleteToolingRecord(alias: string, sobject: string, id: string): void {
-    runJson(this.bin, ['data', 'delete', 'record', '--use-tooling-api', '-s', sobject, '-i', id, '-o', alias, '--json'])
+    runJson(this.bin, ['data', 'delete', 'record', '--use-tooling-api', '-s', apiName(sobject, 'object name'), '-i', sfId(id), '-o', orgAlias(alias), '--json'])
   }
 
   runApexTests(alias: string, classNames: string[]): { passed: boolean; raw: any } {
+    classNames.forEach((c) => apiName(c, 'Apex class name'))
     const args = ['apex', 'run', 'test', '-o', alias, '--wait', '30', '--result-format', 'json', '--json']
     for (const c of classNames) args.push('--class-names', c)
     const { data } = runJson(this.bin, args, { allowFail: true, timeoutMs: 40 * 60_000 })

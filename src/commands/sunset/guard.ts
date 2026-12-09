@@ -1,5 +1,6 @@
 import { Flags } from '@oclif/core'
 import { Git } from '../../adapters/git.js'
+import { gitRef, storyRef } from '../../util/safe.js'
 import { loadTombstones } from '../../engine/capsule.js'
 import { color, icon } from '../../util/index.js'
 import { SunsetCommand } from '../../util/command.js'
@@ -22,8 +23,9 @@ export default class Guard extends SunsetCommand {
     const tombstones = loadTombstones(cfg.stateDir)
     if (!tombstones.length) return this.log('No retired fields recorded yet.')
     const git = new Git(cfg.root, cfg.gitRemote)
-    let ref = flags.ref
+    let ref = flags.ref ? gitRef(flags.ref) : undefined
     if (flags.story) {
+      storyRef(flags.story)
       git.fetch()
       const b = `${cfg.featureBranchPrefix}${flags.story}`
       ref = git.refExists(`${cfg.gitRemote}/${b}`) ? `${cfg.gitRemote}/${b}` : b

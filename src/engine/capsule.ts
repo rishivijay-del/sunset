@@ -14,6 +14,7 @@
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { ensureDir, readJson, sha256, writeJson } from '../util/index.js'
+import { apiName, envName, qualifiedField, relPath as safeRel, stateId, within } from '../util/safe.js'
 
 export interface CapsuleData {
   env: string
@@ -34,7 +35,9 @@ export interface CapsuleManifest {
   proof: { rowCountsMatch: boolean; checksumsRecorded: boolean; definitionValid: boolean | 'skipped'; verifiedAt?: string; notes: string[] }
 }
 
-export const capsuleDir = (stateDir: string, id: string) => join(stateDir, 'capsules', id)
+export const capsuleDir = (stateDir: string, id: string) => join(stateDir, 'capsules', stateId(id, 'capsule id'))
+/** A file inside a capsule; refuses anything that escapes the capsule folder. */
+const inCapsule = (stateDir: string, id: string, rel: string) => within(capsuleDir(stateDir, id), rel, 'capsule file')
 
 export function createCapsule(stateDir: string, id: string, planId: string, target: CapsuleManifest['target']): CapsuleManifest {
   const m: CapsuleManifest = {
@@ -54,28 +57,44 @@ export const saveCapsule = (stateDir: string, m: CapsuleManifest) => writeJson(j
 export function loadCapsule(stateDir: string, id: string): CapsuleManifest {
   const p = join(capsuleDir(stateDir, id), 'manifest.json')
   if (!existsSync(p)) throw new Error(`Capsule ${id} not found at ${p}`)
-  return readJson<CapsuleManifest>(p, undefined as unknown as CapsuleManifest)
+  return validateCapsule(readJson<CapsuleManifest>(p, undefined as unknown as CapsuleManifest), id)
+}
+
+/** A manifest is data from disk: check every id, name and path in it before using them. */
+export function validateCapsule(m: CapsuleManifest, id: string): CapsuleManifest {
+  if (!m || typeof m !== 'object' || m.id !== id) throw new Error(`Capsule ${id} manifest is malformed`)
+  const v = qualifiedField(m.target?.qualified)
+  if (v.object !== m.target.object || v.field !== m.target.field) throw new Error(`Capsule ${id} target is inconsistent`)
+  if (m.fieldFile) safeRel(m.fieldFile, 'field file')
+  for (const o of m.originals ?? []) safeRel(o.path, 'original file')
+  for (const d of m.data ?? []) {
+    safeRel(d.file, 'data file')
+    envName(d.env)
+  }
+  return m
 }
 
 /** Save the original copy of a repo file before Sunset changes it (idempotent: first copy wins). */
 export function preserveOriginal(stateDir: string, m: CapsuleManifest, repoRoot: string, relPath: string) {
-  if (m.originals.some((o) => o.path === relPath)) return
-  const src = join(repoRoot, relPath)
+  const rel = safeRel(relPath, 'original file')
+  if (m.originals.some((o) => o.path === rel)) return
+  const src = within(repoRoot, rel)
   if (!existsSync(src)) return
-  const dest = join(capsuleDir(stateDir, m.id), 'originals', relPath)
+  const dest = inCapsule(stateDir, m.id, `originals/${rel}`)
   ensureDir(dirname(dest))
   copyFileSync(src, dest)
-  m.originals.push({ path: relPath, sha256: sha256(readFileSync(src)) })
+  m.originals.push({ path: rel, sha256: sha256(readFileSync(src)) })
 }
 
 export function preserveFieldDefinition(stateDir: string, m: CapsuleManifest, repoRoot: string, fieldFile: string) {
-  const dest = join(capsuleDir(stateDir, m.id), 'field', `${m.target.field}.field-meta.xml`)
+  const dest = inCapsule(stateDir, m.id, `field/${apiName(m.target.field, 'field name')}.field-meta.xml`)
   ensureDir(dirname(dest))
-  copyFileSync(join(repoRoot, fieldFile), dest)
-  m.fieldFile = fieldFile
+  copyFileSync(within(repoRoot, fieldFile), dest)
+  m.fieldFile = safeRel(fieldFile, 'field file')
 }
 
-export const fieldDefinitionXml = (stateDir: string, m: CapsuleManifest) => readFileSync(join(capsuleDir(stateDir, m.id), 'field', `${m.target.field}.field-meta.xml`), 'utf8')
+export const fieldDefinitionXml = (stateDir: string, m: CapsuleManifest) =>
+  readFileSync(inCapsule(stateDir, m.id, `field/${apiName(m.target.field, 'field name')}.field-meta.xml`), 'utf8')
 
 /** Count data rows in a CSV (handles quoted newlines). */
 export function csvRowCount(text: string): number {
@@ -99,9 +118,9 @@ export function csvRowCount(text: string): number {
 }
 
 export function recordDataFile(stateDir: string, m: CapsuleManifest, env: string, relFile: string, expectedRows: number): CapsuleData {
-  const full = join(capsuleDir(stateDir, m.id), relFile)
+  const full = inCapsule(stateDir, m.id, relFile)
   const text = existsSync(full) ? readFileSync(full, 'utf8') : ''
-  const entry: CapsuleData = { env, file: relFile, rows: csvRowCount(text), expectedRows, sha256: sha256(text) }
+  const entry: CapsuleData = { env: envName(env), file: safeRel(relFile, 'data file'), rows: csvRowCount(text), expectedRows, sha256: sha256(text) }
   m.data = m.data.filter((d) => d.env !== env).concat(entry)
   return entry
 }
@@ -122,11 +141,11 @@ export function evaluateProof(m: CapsuleManifest): { proven: boolean; problems: 
 export function verifyChecksums(stateDir: string, m: CapsuleManifest): string[] {
   const bad: string[] = []
   for (const d of m.data) {
-    const full = join(capsuleDir(stateDir, m.id), d.file)
+    const full = inCapsule(stateDir, m.id, d.file)
     if (!existsSync(full) || sha256(readFileSync(full, 'utf8')) !== d.sha256) bad.push(d.file)
   }
   for (const o of m.originals) {
-    const full = join(capsuleDir(stateDir, m.id), 'originals', o.path)
+    const full = inCapsule(stateDir, m.id, `originals/${safeRel(o.path, 'original file')}`)
     if (!existsSync(full) || sha256(readFileSync(full)) !== o.sha256) bad.push(`originals/${o.path}`)
   }
   return bad
@@ -136,14 +155,14 @@ export function verifyChecksums(stateDir: string, m: CapsuleManifest): string[] 
 export function restoreOriginals(stateDir: string, m: CapsuleManifest, repoRoot: string): string[] {
   const restored: string[] = []
   for (const o of m.originals) {
-    const src = join(capsuleDir(stateDir, m.id), 'originals', o.path)
-    const dest = join(repoRoot, o.path)
+    const src = inCapsule(stateDir, m.id, `originals/${safeRel(o.path, 'original file')}`)
+    const dest = within(repoRoot, o.path, 'restore target')
     ensureDir(dirname(dest))
     copyFileSync(src, dest)
     restored.push(o.path)
   }
   if (m.fieldFile) {
-    const dest = join(repoRoot, m.fieldFile)
+    const dest = within(repoRoot, m.fieldFile, 'restore target')
     ensureDir(dirname(dest))
     writeFileSync(dest, fieldDefinitionXml(stateDir, m))
     if (!restored.includes(m.fieldFile)) restored.push(m.fieldFile)

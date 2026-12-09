@@ -4,7 +4,6 @@
  * repo layer still works and the notes explain what was skipped.
  */
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { Agentia } from '../adapters/agentia.js'
 import { Git } from '../adapters/git.js'
 import { Salesforce } from '../adapters/salesforce.js'
@@ -14,6 +13,7 @@ import { findCollisions, inFlightStories, investigateOrigin, type Collision, typ
 import { askOracle, type OracleResult } from './oracle.js'
 import { copadoReferences, mergeOrgReferences, toolingReferences, type OrgReference } from './orgReferences.js'
 import { analyzeUsage, decideVerdict, type UsageFacts, type UsageVerdict } from './usage.js'
+import { qualifiedField, within } from '../util/safe.js'
 
 export interface Investigation {
   target: { object: string; field: string; qualified: string }
@@ -38,8 +38,7 @@ export interface InvestigateOptions {
 }
 
 export function investigate(cfg: LoadedConfig, qualified: string, opts: InvestigateOptions = {}, deps?: { agentia?: Agentia; sf?: Salesforce; git?: Git }): Investigation {
-  const [object, field] = qualified.split('.')
-  if (!object || !field || !/__c$/i.test(field)) throw new Error(`Expected a custom field as Object.Field__c, got "${qualified}"`)
+  const { object, field } = qualifiedField(qualified)
   const notes: string[] = []
   const agentia = deps?.agentia ?? new Agentia(cfg)
   const sf = deps?.sf ?? new Salesforce()
@@ -89,7 +88,7 @@ export function investigate(cfg: LoadedConfig, qualified: string, opts: Investig
     let fieldInfo: { label?: string; description?: string } | undefined
     if (fieldFile) {
       try {
-        const xml = readFileSync(join(cfg.root, fieldFile), 'utf8')
+        const xml = readFileSync(within(cfg.root, fieldFile, 'field file'), 'utf8')
         fieldInfo = { label: /<label>([^<]*)<\/label>/.exec(xml)?.[1], description: /<description>([^<]*)<\/description>/.exec(xml)?.[1] }
       } catch {
         /* optional */

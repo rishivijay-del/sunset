@@ -6,8 +6,9 @@
  * first layer. Org-side sources (agentia cicd metadata dependency list,
  * Tooling API) are merged in later by the investigator.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
+import { qualifiedField as validateQualified } from '../util/safe.js'
 
 /** What deleting the field means for this reference. */
 export type Impact =
@@ -77,13 +78,20 @@ const RULES: KindRule[] = [
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.sfdx', '.sf', '.sunset', 'dist', '.agentia', '.husky', '.vscode', '.idea', 'sunset-demo', 'coverage'])
 const TEXT_EXT = /\.(cls|trigger|xml|js|ts|html|cmp|app|evt|page|component|json|yaml|yml|md)$/i
 
-function walk(dir: string, out: string[] = []): string[] {
+const MAX_FILES = 100_000
+const MAX_FILE_BYTES = 5 * 1024 * 1024
+const MAX_DEPTH = 40
+
+function walk(dir: string, out: string[] = [], depth = 0): string[] {
+  if (depth > MAX_DEPTH || out.length >= MAX_FILES) return out
   for (const name of readdirSync(dir)) {
     if (SKIP_DIRS.has(name)) continue
     const full = join(dir, name)
-    const st = statSync(full)
-    if (st.isDirectory()) walk(full, out)
-    else if (TEXT_EXT.test(name)) out.push(full)
+    const st = lstatSync(full) // lstat: never follow symlinks out of the repo
+    if (st.isSymbolicLink()) continue
+    if (st.isDirectory()) walk(full, out, depth + 1)
+    else if (TEXT_EXT.test(name) && st.size <= MAX_FILE_BYTES) out.push(full)
+    if (out.length >= MAX_FILES) break
   }
   return out
 }
@@ -127,10 +135,7 @@ function confidenceFor(p: string, text: string, object: string, field: string): 
  * Salesforce API names are case-insensitive, so matching is too.
  */
 export function scanRepo(repoRoot: string, qualifiedField: string): ScanResult {
-  const [object, field] = qualifiedField.split('.')
-  if (!object || !field) {
-    throw new Error(`Expected Object.Field__c, got "${qualifiedField}"`)
-  }
+  const { object, field } = validateQualified(qualifiedField)
   const nameRe = new RegExp(`\\b${escapeRe(field)}\\b`, 'i')
   const files = walk(repoRoot)
   const references: Reference[] = []

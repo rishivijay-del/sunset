@@ -1,5 +1,6 @@
 import { Args, Flags } from '@oclif/core'
 import { loadPlan } from '../../core/plan.js'
+import { stateId } from '../../util/safe.js'
 import { watchQuarantine } from '../../engine/phases.js'
 import { color, daysBetween, icon } from '../../util/index.js'
 import { SunsetCommand } from '../../util/command.js'
@@ -15,7 +16,7 @@ export default class Watch extends SunsetCommand {
   async run() {
     const { args, flags } = await this.parse(Watch)
     const cfg = this.init0(flags)
-    const plan = loadPlan(cfg.stateDir, args.plan)
+    const plan = loadPlan(cfg.stateDir, stateId(args.plan))
     const q = await watchQuarantine(this.deps(), plan, { signal: flags.signal, clear: flags.clear })
     const left = daysBetween(new Date(), new Date(q.endsAt))
     this.log(`\n${color.bold(`${icon.sun}  Quarantine ${plan.targets.map((t) => t.qualified).join(', ')}`)}`)

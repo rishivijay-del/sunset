@@ -5,8 +5,9 @@
  * CLI version uses different flag names you fix it in .sunset.json, not in code.
  * Placeholders like {story} are filled in at run time.
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { cleanLine, envName, gitRef, InputError, intInRange, orgAlias, relPath, sfId, soqlDateTime, within } from '../util/safe.js'
 
 export interface EnvironmentConfig {
   name: string // e.g. DEV, UAT, PROD (as named in your Copado pipeline)
@@ -109,9 +110,11 @@ export interface LoadedConfig extends SunsetConfig {
 }
 
 export function loadConfig(cwd = process.cwd(), explicitPath?: string): LoadedConfig {
+  if (explicitPath !== undefined && (!/\.json$/i.test(explicitPath) || explicitPath.includes('\0'))) throw new InputError('--config must point to a .json file')
   const path = explicitPath ? resolve(explicitPath) : join(resolve(cwd), '.sunset.json')
   let user: Partial<SunsetConfig> = {}
   if (existsSync(path)) {
+    if (statSync(path).size > 1024 * 1024) throw new InputError(`${path} is larger than 1 MB`)
     try {
       user = JSON.parse(readFileSync(path, 'utf8'))
     } catch (err) {
@@ -126,8 +129,55 @@ export function loadConfig(cwd = process.cwd(), explicitPath?: string): LoadedCo
     commands: { ...DEFAULT_COMMANDS, ...(user.commands ?? {}) },
     environments: user.environments?.length ? user.environments : DEFAULTS.environments,
   }
-  const root = resolve(existsSync(path) ? join(path, '..') : cwd, merged.repo)
+  validateConfig(merged)
+  const base = existsSync(path) ? join(path, '..') : cwd
+  const root = merged.repo === '.' ? resolve(base) : within(base, merged.repo, 'repo')
   return { ...merged, root, stateDir: join(root, '.sunset'), configPath: existsSync(path) ? path : undefined }
+}
+
+/** Everything in .sunset.json ends up in queries, file names, Git refs or child processes: validate it all. */
+export function validateConfig(c: SunsetConfig): SunsetConfig {
+  if (c.repo !== '.') relPath(c.repo, 'repo')
+  relPath(c.packageDir, 'packageDir')
+  if (c.pipelineId) sfId(c.pipelineId, 'pipelineId')
+  if (c.copadoProjectId) sfId(c.copadoProjectId, 'copadoProjectId')
+  if (!/^\d{2}\.\d$/.test(String(c.apiVersion))) throw new InputError(`apiVersion must look like 62.0, got "${cleanLine(c.apiVersion, 20)}"`)
+  if (!Array.isArray(c.environments) || c.environments.length < 2 || c.environments.length > 20) throw new InputError('environments must list 2 to 20 environments')
+  const names = new Set<string>()
+  for (const e of c.environments) {
+    envName(e.name)
+    if (names.has(e.name.toLowerCase())) throw new InputError(`Duplicate environment name ${e.name}`)
+    names.add(e.name.toLowerCase())
+    orgAlias(e.sfAlias)
+    if (e.branch) gitRef(e.branch, `branch of ${e.name}`)
+    if (e.credentialId) sfId(e.credentialId, `credentialId of ${e.name}`)
+    if (e.orgId) sfId(e.orgId, `orgId of ${e.name}`)
+  }
+  gitRef(c.gitRemote, 'gitRemote')
+  if (!/^[A-Za-z0-9_][A-Za-z0-9._/-]{0,40}$/.test(c.featureBranchPrefix) || c.featureBranchPrefix.includes('..')) throw new InputError('featureBranchPrefix is invalid')
+  intInRange(c.quarantineDays, 0, 365, 'quarantineDays')
+  intInRange(c.fieldLimit, 1, 5000, 'fieldLimit')
+  intInRange(c.usage.recentDays, 1, 3650, 'usage.recentDays')
+  intInRange(c.usage.staleDays, 1, 3650, 'usage.staleDays')
+  if (typeof c.usage.cautionFillRatePct !== 'number' || c.usage.cautionFillRatePct < 0 || c.usage.cautionFillRatePct > 100) throw new InputError('usage.cautionFillRatePct must be 0 to 100')
+  if (c.usage.ignoreWritesBefore) soqlDateTime(c.usage.ignoreWritesBefore)
+  for (const level of [c.testLevelNonProd, c.testLevelProd]) {
+    if (level && !['NoTestRun', 'RunSpecifiedTests', 'RunLocalTests', 'RunAllTestsInOrg'].includes(level)) throw new InputError(`Unknown test level ${cleanLine(level, 30)}`)
+  }
+  if (!/^[A-Z_][A-Z0-9_]{0,60}$/.test(c.slackWebhookEnvVar)) throw new InputError('slackWebhookEnvVar must be an environment variable name')
+  if (!['cli', 'agent', 'git'].includes(c.commitMode)) throw new InputError('commitMode must be cli, agent or git')
+  if (!['auto', 'A', 'B', 'C'].includes(c.deletionPath)) throw new InputError('deletionPath must be auto, A, B or C')
+  if (c.crt?.enabled) {
+    if (c.crt.projectId && !/^[A-Za-z0-9_-]{1,64}$/.test(String(c.crt.projectId))) throw new InputError('crt.projectId is invalid')
+    if (c.crt.jobId && !/^[A-Za-z0-9_-]{1,64}$/.test(String(c.crt.jobId))) throw new InputError('crt.jobId is invalid')
+  }
+  for (const [key, tpl] of Object.entries(c.commands)) {
+    if (!/^[A-Za-z]{1,40}$/.test(key) || !Array.isArray(tpl) || tpl.length === 0 || tpl.length > 60 || !tpl.every((p) => typeof p === 'string' && p.length <= 200 && !p.includes('\0'))) {
+      throw new InputError(`commands.${cleanLine(key, 40)} must be a list of words`)
+    }
+    if (tpl[0].startsWith('-')) throw new InputError(`commands.${key} must start with an Agentia topic, not a flag`)
+  }
+  return c
 }
 
 export function envByName(cfg: SunsetConfig, name: string): EnvironmentConfig {

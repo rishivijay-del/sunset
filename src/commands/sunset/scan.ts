@@ -2,6 +2,7 @@ import { Args, Flags } from '@oclif/core'
 import { Salesforce } from '../../adapters/salesforce.js'
 import { envByName, prodEnv } from '../../core/config.js'
 import { scanObject } from '../../engine/scanReport.js'
+import { apiName, intInRange } from '../../util/safe.js'
 import { color, icon, table } from '../../util/index.js'
 import { SunsetCommand } from '../../util/command.js'
 
@@ -19,6 +20,8 @@ export default class Scan extends SunsetCommand {
     const { args, flags } = await this.parse(Scan)
     const cfg = this.init0(flags)
     const env = flags.org ? (flags.org.toLowerCase() === 'prod' ? prodEnv(cfg) : envByName(cfg, flags.org)) : undefined
+    apiName(args.object, 'object name')
+    if (flags.limit !== undefined) intInRange(flags.limit, 1, 1000, '--limit')
     const res = scanObject(cfg, args.object, { sf: env ? new Salesforce() : undefined, env, limit: flags.limit })
     if (flags.json) return this.log(JSON.stringify(res, null, 2))
     this.log(`\n${color.bold(`${icon.sun}  Sunset scan ${args.object}`)}: ${res.totalCustomFields} custom fields in repo, limit ${cfg.fieldLimit} (headroom ${res.headroom})\n`)

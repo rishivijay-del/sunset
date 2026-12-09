@@ -1,6 +1,7 @@
 import { Args, Flags } from '@oclif/core'
 import { Agentia } from '../../adapters/agentia.js'
 import { investigate } from '../../engine/investigator.js'
+import { qualifiedField } from '../../util/safe.js'
 import { createPlan } from '../../engine/phases.js'
 import { color, icon } from '../../util/index.js'
 import { SunsetCommand } from '../../util/command.js'
@@ -17,7 +18,10 @@ export default class Merge extends SunsetCommand {
   async run() {
     const { args, flags } = await this.parse(Merge)
     const cfg = this.init0(flags)
-    if (args.from.split('.')[0].toLowerCase() !== args.into.split('.')[0].toLowerCase()) this.error('Both fields must be on the same object')
+    const from = qualifiedField(args.from)
+    const into = qualifiedField(args.into)
+    if (from.object.toLowerCase() !== into.object.toLowerCase()) this.error('Both fields must be on the same object')
+    if (from.field.toLowerCase() === into.field.toLowerCase()) this.error('Pick two different fields')
     const inv = investigate(cfg, args.from)
     const plan = createPlan(cfg, new Agentia(cfg), [inv], { kind: 'merge', mergeInto: args.into, createStories: !flags['no-stories'] })
     this.log(`${icon.sun} Merge plan ${color.bold(plan.id)}: ${args.from} ${icon.arrow} ${args.into}`)

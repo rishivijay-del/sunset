@@ -1,5 +1,6 @@
 /** Git adapter: history (Archaeologist), branch search (Collision/Guard), commits (git commit mode). */
 import { run } from '../core/runner.js'
+import { apiName, cleanLine, gitRef, relPath } from '../util/safe.js'
 
 export interface CommitInfo {
   sha: string
@@ -39,24 +40,25 @@ export class Git {
 
   /** Commits that touched a file (following renames). */
   fileHistory(path: string): CommitInfo[] {
-    const r = this.git(['log', '--all', '--follow', '--format=%H%x1f%an%x1f%ad%x1f%s', '--date=short', '--', path], true)
+    const r = this.git(['log', '--all', '--follow', '--format=%H%x1f%an%x1f%ad%x1f%s', '--date=short', '--', relPath(path)], true)
     return r.code === 0 ? this.parseLog(r.stdout) : []
   }
 
   /** Commits that added or removed a string anywhere (git pickaxe). */
   stringHistory(needle: string, pathspec: string): CommitInfo[] {
-    const r = this.git(['log', '--all', '-i', `-S${needle}`, '--format=%H%x1f%an%x1f%ad%x1f%s', '--date=short', '--', pathspec], true)
+    const r = this.git(['log', '--all', '-i', `-S${apiName(needle, 'search term')}`, '--format=%H%x1f%an%x1f%ad%x1f%s', '--date=short', '--', relPath(pathspec)], true)
     return r.code === 0 ? this.parseLog(r.stdout) : []
   }
 
   /** Branches (local and remote) containing a commit: reveals feature/US-xxxx names. */
   branchesContaining(sha: string): string[] {
+    if (!/^[0-9a-f]{7,64}$/i.test(sha)) return []
     const r = this.git(['branch', '-a', '--contains', sha, '--format=%(refname:short)'], true)
     return r.code === 0 ? r.stdout.split('\n').map((s) => s.trim()).filter(Boolean) : []
   }
 
   fetch(branch?: string): boolean {
-    const args = branch ? ['fetch', this.remote, branch] : ['fetch', this.remote, '--prune']
+    const args = branch ? ['fetch', gitRef(this.remote, 'remote'), gitRef(branch, 'branch')] : ['fetch', gitRef(this.remote, 'remote'), '--prune']
     return this.git(args, true).code === 0
   }
 
@@ -69,12 +71,17 @@ export class Git {
   }
 
   refExists(ref: string): boolean {
-    return this.git(['rev-parse', '--verify', '--quiet', ref], true).code === 0
+    try {
+      gitRef(ref)
+    } catch {
+      return false
+    }
+    return this.git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], true).code === 0
   }
 
   /** Search a branch's content without checking it out. Returns "path:line:text" hits. */
   grepRef(ref: string, needle: string, pathspec: string): { file: string; line: number; text: string }[] {
-    const r = this.git(['grep', '-i', '-n', '-w', '-F', needle, ref, '--', pathspec], true)
+    const r = this.git(['grep', '-i', '-n', '-w', '-F', '-e', apiName(needle, 'search term'), gitRef(ref), '--', relPath(pathspec)], true)
     if (r.code !== 0) return []
     return r.stdout
       .split('\n')
@@ -82,38 +89,41 @@ export class Git {
       .map((l) => {
         const withoutRef = l.startsWith(`${ref}:`) ? l.slice(ref.length + 1) : l
         const m = /^(.*?):(\d+):(.*)$/.exec(withoutRef)
-        return m ? { file: m[1], line: Number(m[2]), text: m[3].trim() } : { file: withoutRef, line: 0, text: '' }
+        return m ? { file: cleanLine(m[1], 300), line: Number(m[2]), text: cleanLine(m[3].trim(), 300) } : { file: cleanLine(withoutRef, 300), line: 0, text: '' }
       })
+      .slice(0, 5000)
   }
 
   /** Files a branch changed relative to a base (three-dot: only the branch's own work). */
   changedFiles(base: string, ref: string, pathspec: string): string[] {
-    const r = this.git(['diff', '--name-only', `${base}...${ref}`, '--', pathspec], true)
+    const r = this.git(['diff', '--name-only', `${gitRef(base)}...${gitRef(ref)}`, '--', relPath(pathspec)], true)
     return r.code === 0 ? r.stdout.split('\n').map((s) => s.trim()).filter(Boolean) : []
   }
 
   /** Search one file's content at a ref. */
   grepFileAtRef(ref: string, needle: string, file: string): { file: string; line: number; text: string }[] {
-    const r = this.git(['show', `${ref}:${file}`], true)
+    const r = this.git(['show', `${gitRef(ref)}:${relPath(file)}`], true)
     if (r.code !== 0) return []
-    const re = new RegExp(`\\b${needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')
+    const re = new RegExp(`\\b${apiName(needle, 'search term')}\\b`, 'i')
     return r.stdout
       .split('\n')
-      .map((text, i) => ({ file, line: i + 1, text: text.trim() }))
+      .slice(0, 200_000)
+      .map((text, i) => ({ file: cleanLine(file, 300), line: i + 1, text: cleanLine(text.trim(), 300) }))
       .filter((l) => re.test(l.text))
   }
 
   /** Search staged changes (used by the pre-commit tombstone guard). */
   grepStaged(needle: string): { file: string; line: number; text: string }[] {
-    const r = this.git(['grep', '--cached', '-i', '-n', '-w', '-F', needle], true)
+    const r = this.git(['grep', '--cached', '-i', '-n', '-w', '-F', '-e', apiName(needle, 'search term')], true)
     if (r.code !== 0) return []
     return r.stdout
       .split('\n')
       .filter(Boolean)
       .map((l) => {
         const m = /^(.*?):(\d+):(.*)$/.exec(l)
-        return m ? { file: m[1], line: Number(m[2]), text: m[3].trim() } : { file: l, line: 0, text: '' }
+        return m ? { file: cleanLine(m[1], 300), line: Number(m[2]), text: cleanLine(m[3].trim(), 300) } : { file: cleanLine(l, 300), line: 0, text: '' }
       })
+      .slice(0, 5000)
   }
 
   /** True if tracked files have uncommitted changes (Agentia `work set` needs them clean). */
@@ -130,19 +140,19 @@ export class Git {
   }
 
   checkoutNew(branch: string, from: string) {
-    this.git(['checkout', '-B', branch, from])
+    this.git(['checkout', '-B', gitRef(branch, 'branch'), gitRef(from)])
   }
 
   checkout(branch: string) {
-    this.git(['checkout', branch])
+    this.git(['checkout', gitRef(branch, 'branch')])
   }
 
   addAll(paths: string[]) {
-    if (paths.length) this.git(['add', '-A', '--', ...paths])
+    if (paths.length) this.git(['add', '-A', '--', ...paths.map((p) => relPath(p))])
   }
 
   remove(paths: string[]) {
-    if (paths.length) this.git(['rm', '-q', '--', ...paths], true)
+    if (paths.length) this.git(['rm', '-q', '--', ...paths.map((p) => relPath(p))], true)
   }
 
   commit(message: string): string {
@@ -151,11 +161,11 @@ export class Git {
   }
 
   push(branch: string) {
-    this.git(['push', '-u', this.remote, branch])
+    this.git(['push', '-u', gitRef(this.remote, 'remote'), gitRef(branch, 'branch')])
   }
 
   diffForPaths(paths: string[]): string {
-    return this.git(['diff', 'HEAD', '--', ...paths], true).stdout
+    return this.git(['diff', 'HEAD', '--', ...paths.map((p) => relPath(p))], true).stdout
   }
 }
 

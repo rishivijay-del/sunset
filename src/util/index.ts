@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 
@@ -31,8 +31,10 @@ export function table(rows: string[][], headers?: string[]): string {
 export function ensureDir(path: string) {
   if (!existsSync(path)) mkdirSync(path, { recursive: true })
 }
+const MAX_STATE_FILE = 20 * 1024 * 1024
 export function readJson<T>(path: string, fallback: T): T {
   if (!existsSync(path)) return fallback
+  if (statSync(path).size > MAX_STATE_FILE) throw new Error(`${path} is larger than ${MAX_STATE_FILE / 1048576} MB; refusing to read it`)
   return JSON.parse(readFileSync(path, 'utf8')) as T
 }
 export function writeJson(path: string, value: unknown) {

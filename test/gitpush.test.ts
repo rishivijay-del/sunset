@@ -19,7 +19,7 @@ const g = (...a: string[]) => spawnSync('git', a, { cwd: root, encoding: 'utf8' 
 g('init', '-q', '-b', 'main'); g('config', 'user.email', 'a@b.c'); g('config', 'user.name', 'T')
 mkdirSync(join(root, 'force-app/ps'), { recursive: true })
 writeFileSync(join(root, 'force-app/ps/Zone.permissionset-meta.xml'), '<readable>true</readable>\n')
-writeFileSync(join(root, '.sunset.json'), JSON.stringify({ pipelineId: 'P', environments: [{ name: 'Dev1', sfAlias: 'd', branch: 'dev1' }, { name: 'Prod', sfAlias: 'p', branch: 'main', isProduction: true }] }))
+writeFileSync(join(root, '.sunset.json'), JSON.stringify({ pipelineId: 'a0Whm000000JIXVEA4', environments: [{ name: 'Dev1', sfAlias: 'd', branch: 'dev1' }, { name: 'Prod', sfAlias: 'p', branch: 'main', isProduction: true }] }))
 g('add', '-A'); g('commit', '-q', '-m', 'base'); g('remote', 'add', 'origin', bare); g('push', '-q', 'origin', 'main')
 g('checkout', '-q', '-b', 'dev1'); g('push', '-q', 'origin', 'dev1')
 writeFileSync(join(root, 'force-app/ps/Zone.permissionset-meta.xml'), '<readable>false</readable>\n') // local, uncommitted edit

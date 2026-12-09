@@ -1,5 +1,7 @@
 import { Args, Flags } from '@oclif/core'
 import { loadPlan, type PhaseName } from '../../core/plan.js'
+import { envByName } from '../../core/config.js'
+import { envName, InputError, stateId } from '../../util/safe.js'
 import { runArchive, runDetach, runMigrate, runQuarantine, runRetire } from '../../engine/phases.js'
 import { color, icon } from '../../util/index.js'
 import { SunsetCommand } from '../../util/command.js'
@@ -27,7 +29,10 @@ export default class Execute extends SunsetCommand {
     const { args, flags } = await this.parse(Execute)
     const cfg = this.init0(flags)
     const d = this.deps()
-    const plan = loadPlan(cfg.stateDir, args.plan)
+    const plan = loadPlan(cfg.stateDir, stateId(args.plan))
+    if (flags['until-env']) envByName(cfg, envName(flags['until-env']))
+    const envs = flags.envs?.split(',').map((s) => envByName(cfg, envName(s.trim())).name)
+    if (flags.confirm !== undefined && flags.confirm.length > 200) throw new InputError('--confirm is too long')
     const opts = {
       yes: flags.yes,
       confirm: flags.confirm,
@@ -47,7 +52,7 @@ export default class Execute extends SunsetCommand {
         await runQuarantine(d, plan, opts)
         break
       case 'archive':
-        await runArchive(d, plan, { ...opts, envs: flags.envs?.split(',').map((s) => s.trim()) })
+        await runArchive(d, plan, { ...opts, envs })
         break
       case 'retire':
         await runRetire(d, plan, { ...opts, purgeFlowVersions: flags['purge-flow-versions'] })

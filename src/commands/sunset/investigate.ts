@@ -1,5 +1,7 @@
 import { Args, Flags } from '@oclif/core'
 import { investigate } from '../../engine/investigator.js'
+import { envByName } from '../../core/config.js'
+import { envName, qualifiedField } from '../../util/safe.js'
 import { color, icon, table } from '../../util/index.js'
 import { SunsetCommand } from '../../util/command.js'
 
@@ -20,7 +22,7 @@ export default class Investigate extends SunsetCommand {
   async run() {
     const { args, flags } = await this.parse(Investigate)
     const cfg = this.init0(flags)
-    const inv = investigate(cfg, args.field, { offline: flags.offline, skipOracle: flags['skip-oracle'], usageEnv: flags.env })
+    const inv = investigate(cfg, qualifiedField(args.field).qualified, { offline: flags.offline, skipOracle: flags['skip-oracle'], usageEnv: flags.env ? envByName(cfg, envName(flags.env)).name : undefined })
     if (flags.json) return this.log(JSON.stringify(inv, null, 2))
 
     const v = inv.verdict.verdict

@@ -49,8 +49,8 @@ writeFileSync(join(root, 'force-app/main/default/classes/InvoiceService.cls'), '
 g(root, 'commit', '-q', '-am', 'US-0000457: invoice tweak')
 g(root, 'checkout', '-q', 'dev')
 
-writeFileSync(join(root, '.sunset.json'), JSON.stringify({ pipelineId: 'a0W000', environments: [
-  { name: 'DEV', sfAlias: 'dev', branch: 'dev', credentialId: 'c1', orgId: 'o1' },
+writeFileSync(join(root, '.sunset.json'), JSON.stringify({ pipelineId: 'a0Whm000000JIXVEA4', environments: [
+  { name: 'DEV', sfAlias: 'dev', branch: 'dev', credentialId: 'a0Chm000000AbC1AAA', orgId: '00Dhm000000XyZ1AAA' },
   { name: 'PROD', sfAlias: 'prod', branch: 'main', isProduction: true },
 ] }))
 const cfg = loadConfig(root)

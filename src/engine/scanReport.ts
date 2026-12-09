@@ -7,6 +7,7 @@ import type { LoadedConfig } from '../core/config.js'
 import type { Plan } from '../core/plan.js'
 import { listCustomFields, scanRepo } from '../core/referenceFinder.js'
 import { ensureDir } from '../util/index.js'
+import { apiName, clean, cleanLine, isApiName, mdCell, stateId } from '../util/safe.js'
 import { loadCapsule } from './capsule.js'
 
 export interface FieldCandidate {
@@ -38,7 +39,9 @@ export function scoreCandidate(c: Omit<FieldCandidate, 'score' | 'reason'>): { s
 }
 
 export function scanObject(cfg: LoadedConfig, object: string, opts: { sf?: Salesforce; env?: { sfAlias: string }; limit?: number }): { candidates: FieldCandidate[]; totalCustomFields: number; headroom: number } {
-  const fields = listCustomFields(cfg.root, object)
+  apiName(object, 'object name')
+  // Field names come from file names in the repo: only valid API names are queried.
+  const fields = listCustomFields(cfg.root, object).filter((f) => isApiName(f.field))
   let total: number | undefined
   if (opts.sf && opts.env) {
     try {
@@ -51,8 +54,8 @@ export function scanObject(cfg: LoadedConfig, object: string, opts: { sf?: Sales
   for (const f of fields) {
     const qualified = `${object}.${f.field}`
     const r = scanRepo(cfg.root, qualified)
-    const label = /<label>([^<]*)<\/label>/.exec(f.xml)?.[1]
-    const type = /<type>([^<]*)<\/type>/.exec(f.xml)?.[1]
+    const label = cleanLine(/<label>([^<]*)<\/label>/.exec(f.xml)?.[1] ?? '', 80) || undefined
+    const type = /<type>([A-Za-z]{1,40})<\/type>/.exec(f.xml)?.[1]
     const isFormula = /<formula>/.test(f.xml)
     let fillRatePct: number | undefined
     let populated: number | undefined
@@ -77,7 +80,7 @@ export function writeReport(cfg: LoadedConfig, plan: Plan, agentia?: Agentia, wi
   lines.push(`Plan \`${plan.id}\` (${plan.kind}), created ${plan.createdAt.slice(0, 10)}.`, '')
   lines.push('## Phases', '', '| Phase | Status | Story | Environments | Files changed | Manual tasks |', '|---|---|---|---|---|---|')
   for (const p of plan.phases) {
-    lines.push(`| ${p.name} | ${p.status} | ${p.storyName ?? '—'} | ${p.environments.map((e) => `${e.env}:${e.status}`).join(' ')} | ${p.changedFiles.length} | ${p.manualTasks.length} |`)
+    lines.push(`| ${p.name} | ${p.status} | ${mdCell(p.storyName ?? '—')} | ${mdCell(p.environments.map((e) => `${e.env}:${e.status}`).join(' '))} | ${p.changedFiles.length} | ${p.manualTasks.length} |`)
   }
   lines.push('', '## Backups', '')
   for (const t of plan.targets) {
@@ -92,9 +95,9 @@ export function writeReport(cfg: LoadedConfig, plan: Plan, agentia?: Agentia, wi
   }
   if (plan.quarantine) {
     lines.push('', '## Quarantine', '', `From ${plan.quarantine.startedAt.slice(0, 10)} to ${plan.quarantine.endsAt.slice(0, 10)}; ${plan.quarantine.signals.length} signal(s).`)
-    for (const s of plan.quarantine.signals) lines.push(`- ${s.at.slice(0, 10)} ${s.kind}: ${s.detail}`)
+    for (const s of plan.quarantine.signals) lines.push(`- ${cleanLine(s.at, 10).slice(0, 10)} ${cleanLine(s.kind, 20)}: ${cleanLine(s.detail)}`)
   }
-  const manual = plan.phases.flatMap((p) => p.manualTasks.map((m) => `- [${p.name}] ${m}`))
+  const manual = plan.phases.flatMap((p) => p.manualTasks.map((m) => `- [${p.name}] ${cleanLine(m)}`))
   if (manual.length) lines.push('', '## Manual tasks', '', ...manual)
   const retired = plan.phases.find((p) => p.name === 'retire')?.status === 'done'
   lines.push('', '## Impact', '', retired ? `- ${plan.targets.length} field(s) retired; ${plan.targets.length} slot(s) will be reclaimed once the deleted fields are erased (Salesforce keeps them 15 days).` : '- Retirement not completed yet.')
@@ -103,15 +106,15 @@ export function writeReport(cfg: LoadedConfig, plan: Plan, agentia?: Agentia, wi
 
   if (withAi && agentia) {
     try {
-      lines.push('', '## Release notes (Release agent)', '', agentia.ask('release', `Write short release notes (max 8 lines) for this Salesforce metadata retirement: ${JSON.stringify({ targets: plan.targets, phases: plan.phases.map((p) => ({ name: p.name, status: p.status, story: p.storyName, files: p.changedFiles.length })) })}`).trim())
-      lines.push('', '## Stakeholder notice (Operate agent)', '', agentia.ask('operate', `Write a short, friendly notice (max 6 lines) for Salesforce users and report owners explaining that these fields were retired, why, and how to ask for them back: ${plan.targets.map((t) => t.qualified).join(', ')}`).trim())
+      lines.push('', '## Release notes (Release agent)', '', clean(agentia.ask('release', `Write short release notes (max 8 lines) for this Salesforce metadata retirement: ${JSON.stringify({ targets: plan.targets, phases: plan.phases.map((p) => ({ name: p.name, status: p.status, story: p.storyName, files: p.changedFiles.length })) })}`)).trim())
+      lines.push('', '## Stakeholder notice (Operate agent)', '', clean(agentia.ask('operate', `Write a short, friendly notice (max 6 lines) for Salesforce users and report owners explaining that these fields were retired, why, and how to ask for them back: ${plan.targets.map((t) => t.qualified).join(', ')}`)).trim())
     } catch (err) {
       lines.push('', `_AI notes unavailable: ${(err as Error).message.split('\n')[0]}_`)
     }
   }
   const dir = join(cfg.stateDir, 'reports')
   ensureDir(dir)
-  const file = join(dir, `${plan.id}.md`)
+  const file = join(dir, `${stateId(plan.id)}.md`)
   writeFileSync(file, lines.join('\n') + '\n')
   return file
 }

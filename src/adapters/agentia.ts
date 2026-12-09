@@ -6,6 +6,11 @@
 import { fillTemplate, type SunsetConfig } from '../core/config.js'
 import { runJson, run } from '../core/runner.js'
 import { pick, resultOf, rowsOf } from '../util/index.js'
+import { clean, cleanLine, isSfId, sfId, storyRef } from '../util/safe.js'
+
+const AGENTS: AgentId[] = ['plan', 'build', 'test', 'release', 'operate']
+const MAX_PROMPT = 400_000
+const MAX_ANSWER = 1_000_000
 
 export type AgentId = 'plan' | 'build' | 'test' | 'release' | 'operate'
 
@@ -21,12 +26,12 @@ export interface Story {
 
 export function normalizeStory(raw: any): Story {
   return {
-    id: String(pick(raw, ['Id', 'id', 'recordId', 'workId']) ?? pick(raw, ['Name', 'name']) ?? ''),
-    name: String(pick(raw, ['Name', 'name', 'userStoryName', 'reference', 'key']) ?? ''),
-    title: String(pick(raw, ['copado__User_Story_Title__c', 'title', 'Title', 'subject', 'summary']) ?? ''),
-    status: String(pick(raw, ['copado__Status__c', 'status', 'Status', 'state']) ?? ''),
-    owner: pick(raw, ['ownerName', 'Owner.Name', 'owner', 'assignee', 'developer']),
-    description: pick(raw, ['copado__Functional_Specifications__c', 'description', 'Description']),
+    id: cleanLine(pick(raw, ['Id', 'id', 'recordId', 'workId']) ?? pick(raw, ['Name', 'name']) ?? '', 40),
+    name: cleanLine(pick(raw, ['Name', 'name', 'userStoryName', 'reference', 'key']) ?? '', 40),
+    title: cleanLine(pick(raw, ['copado__User_Story_Title__c', 'title', 'Title', 'subject', 'summary']) ?? '', 255),
+    status: cleanLine(pick(raw, ['copado__Status__c', 'status', 'Status', 'state']) ?? '', 60),
+    owner: pick(raw, ['ownerName', 'Owner.Name', 'owner', 'assignee', 'developer']) ? cleanLine(pick(raw, ['ownerName', 'Owner.Name', 'owner', 'assignee', 'developer']), 120) : undefined,
+    description: pick(raw, ['copado__Functional_Specifications__c', 'description', 'Description']) ? clean(pick(raw, ['copado__Functional_Specifications__c', 'description', 'Description']), 30000) : undefined,
     raw,
   }
 }
@@ -64,10 +69,11 @@ export class Agentia {
 
   /** Resolve a story name (US-0000123) to its record ID; record IDs pass through. */
   resolveStoryId(story: string): string {
+    storyRef(story)
     if (!/^US-\d+/i.test(story)) return story
     const rows = rowsOf(this.cmd('workFindByName', { story }).data).map(normalizeStory)
     const hit = rows.find((r) => r.name.toLowerCase() === story.toLowerCase()) ?? rows[0]
-    if (!hit?.id || /^US-/i.test(hit.id)) throw new Error(`Could not find user story ${story} in Copado`)
+    if (!hit?.id || !isSfId(hit.id)) throw new Error(`Could not find user story ${story} in Copado`)
     return hit.id
   }
 
@@ -142,15 +148,19 @@ export class Agentia {
   }
 
   runPromotion(promotionId: string): any {
-    return resultOf(this.cmd('promotionRun', { promotionId }, { timeoutMs: 60 * 60_000 }).data)
+    return resultOf(this.cmd('promotionRun', { promotionId: sfId(promotionId, 'promotion ID') }, { timeoutMs: 60 * 60_000 }).data)
   }
 
   // ---------- AI (Plan, Build, Test, Release, Operate) ----------
   ask(agent: AgentId, prompt: string, timeoutMs = 5 * 60_000): string {
+    if (!AGENTS.includes(agent)) throw new Error(`Unknown agent ${cleanLine(agent, 20)}`)
+    if (prompt.length > MAX_PROMPT) throw new Error(`Prompt is too large (${prompt.length} characters, limit ${MAX_PROMPT})`)
     const { data } = this.cmd('aiAsk', { agent, prompt }, { timeoutMs })
     const r = resultOf(data)
-    if (typeof r === 'string') return r
-    return String(pick(r, ['answer', 'response', 'message', 'text', 'content', 'output']) ?? JSON.stringify(r))
+    const text = typeof r === 'string' ? r : String(pick(r, ['answer', 'response', 'message', 'text', 'content', 'output']) ?? JSON.stringify(r))
+    // Agent text is shown in the terminal and may become file content: strip terminal escape codes and NULs, bound the size.
+    // eslint-disable-next-line no-control-regex
+    return text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x00/g, '').slice(0, MAX_ANSWER)
   }
 
   /** Ask an agent for JSON and parse it; returns undefined if the agent didn't comply. */

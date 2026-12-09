@@ -1,6 +1,6 @@
 {
   "name": "agentia-plugin-sunset",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Safe, agent-powered retirement of Salesforce metadata for the Agentia CLI",
   "license": "MIT",
   "type": "module",
@@ -10,10 +10,11 @@
     ".sunset.example.json",
     "SKILL.md",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "SECURITY.md"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "scripts": {
     "build": "tsc -p .",
@@ -46,5 +47,8 @@
     "oclif-plugin",
     "devops",
     "hackathon"
-  ]
+  ],
+  "overrides": {
+    "minimatch": "^11.0.1"
+  }
 }

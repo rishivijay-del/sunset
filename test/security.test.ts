@@ -1,0 +1,113 @@
+// Security regression tests: one block per weakness class from the Armis scan (Nov 2026).
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  apiName, clean, cleanLine, envName, gitRef, InputError, mdCell, note, orgAlias, qualifiedField,
+  relPath, sfId, soqlDateTime, soqlIn, soqlString, stateId, storyRef, within,
+} from '../src/util/safe.ts'
+import { loadPlan, planPath } from '../src/core/plan.ts'
+import { createCapsule, loadCapsule, saveCapsule } from '../src/engine/capsule.ts'
+import { loadConfig } from '../src/core/config.ts'
+import { resetExecutor, run, setExecutor, which } from '../src/core/runner.ts'
+
+const isInput = (e: unknown) => e instanceof InputError || e instanceof Error
+
+// ---- SOQL injection (CWE-89 / CWE-943)
+assert.equal(apiName('Market_Zone__c'), 'Market_Zone__c')
+for (const bad of ['Account WHERE Id != null', "X__c' OR '1'='1", 'Name; DELETE', '1Field__c', '', 'a'.repeat(81), 'Field__c--']) {
+  assert.throws(() => apiName(bad), isInput, `apiName should reject ${bad}`)
+}
+assert.deepEqual(qualifiedField('Account.Market_Zone__c'), { object: 'Account', field: 'Market_Zone__c', qualified: 'Account.Market_Zone__c' })
+for (const bad of ['Account.Name', 'Account', "Account.X__c' OR Id != null", 'Account.Zone__c.Extra', '../Account.X__c']) {
+  assert.throws(() => qualifiedField(bad), isInput, `qualifiedField should reject ${bad}`)
+}
+assert.equal(soqlString("O'Brien"), "'O\\'Brien'")
+assert.equal(soqlString('a\\b'), "'a\\\\b'")
+assert.equal(soqlString("x' OR '1'='1"), "'x\\' OR \\'1\\'=\\'1'")
+assert.ok(!soqlString('a\nb').includes('\n'))
+assert.equal(soqlIn(['a', "b'c"]), "'a','b\\'c'")
+assert.equal(soqlIn(Array.from({ length: 900 }, (_, i) => `v${i}`)).split(',').length, 500)
+assert.throws(() => soqlIn([]), isInput)
+assert.match(soqlDateTime('2026-01-01'), /^2026-01-01T00:00:00(\.000)?Z$/)
+assert.throws(() => soqlDateTime("2026-01-01' OR Id != null"), isInput)
+assert.equal(sfId('a1vhm0000009YLpAAM'), 'a1vhm0000009YLpAAM')
+assert.throws(() => sfId("a1v' OR '1'='1"), isInput)
+
+// ---- Path traversal / external file name (CWE-22, CWE-73)
+const root = mkdtempSync(join(tmpdir(), 'sunset-sec-'))
+assert.equal(relPath('force-app/main/x.cls'), 'force-app/main/x.cls')
+for (const bad of ['../etc/passwd', '/etc/passwd', 'a/../../b', 'C:\\Windows\\x', 'a\0b']) {
+  assert.throws(() => relPath(bad), isInput, `relPath should reject ${JSON.stringify(bad)}`)
+}
+assert.ok(within(root, 'a/b.txt').startsWith(root))
+assert.throws(() => within(root, '../outside.txt'), isInput)
+for (const bad of ['../x', '..', 'a/b', 'x\\y', '-rf', '.hidden']) {
+  assert.throws(() => stateId(bad), isInput, `stateId should reject ${bad}`)
+}
+assert.throws(() => planPath(root, '../../evil'), isInput)
+assert.throws(() => loadPlan(root, '../x'), isInput)
+
+// A tampered capsule manifest cannot point restores outside the repo
+const stateDir = join(root, '.sunset')
+mkdirSync(stateDir, { recursive: true })
+const m = createCapsule(stateDir, 'Account-X__c-abc123', 'plan-1', { object: 'Account', field: 'X__c', qualified: 'Account.X__c' })
+m.originals.push({ path: '../../.ssh/authorized_keys', sha256: 'x' })
+saveCapsule(stateDir, m)
+assert.throws(() => loadCapsule(stateDir, 'Account-X__c-abc123'), isInput)
+assert.throws(() => loadCapsule(stateDir, '../../etc'), isInput)
+
+// ---- Improper input validation (CWE-20)
+assert.equal(storyRef('US-0000032'), 'US-0000032')
+assert.equal(storyRef('a1vhm000000AJ6DAAW'), 'a1vhm000000AJ6DAAW')
+for (const bad of ['US-', 'US-12; rm -rf /', '--done', 'US-0000032 OR 1=1']) assert.throws(() => storyRef(bad), isInput)
+assert.throws(() => envName('INT;SFP'), isInput)
+assert.throws(() => orgAlias('-o evil'), isInput)
+assert.equal(note('x'.repeat(900)).length <= 501, true)
+assert.equal(note('fine\n✔ fake'), 'fine ✔ fake')
+assert.throws(() => note('   '), isInput)
+
+// Config from disk is validated before use
+const goodEnvs = [
+  { name: 'Dev1-SFP', sfAlias: 'sunset-dev1', branch: 'dev1-sfp' },
+  { name: 'Production-SFP', sfAlias: 'sunset-prod', branch: 'main', isProduction: true },
+]
+const cfgCase = (cfg: object) => {
+  const dir = mkdtempSync(join(tmpdir(), 'sunset-cfg-'))
+  writeFileSync(join(dir, '.sunset.json'), JSON.stringify(cfg))
+  return () => loadConfig(dir)
+}
+cfgCase({ pipelineId: 'a0Whm000000JIXVEA4', environments: goodEnvs })()
+assert.throws(cfgCase({ environments: [{ ...goodEnvs[0], sfAlias: '--target-org=x' }, goodEnvs[1]] }), isInput)
+assert.throws(cfgCase({ environments: [{ ...goodEnvs[0], branch: '--upload-pack=touch /tmp/x' }, goodEnvs[1]] }), isInput)
+assert.throws(cfgCase({ pipelineId: "x' OR 1=1", environments: goodEnvs }), isInput)
+assert.throws(cfgCase({ repo: '../../elsewhere', environments: goodEnvs }), isInput)
+assert.throws(cfgCase({ environments: goodEnvs, commands: { workCreate: ['--exec', 'x'] } }), isInput)
+writeFileSync(join(root, 'evil.txt'), '{}')
+assert.throws(() => loadConfig(root, join(root, 'evil.txt')), isInput)
+
+// ---- Argument / command injection (CWE-78, CWE-88, CWE-426)
+assert.equal(gitRef('feature/US-0000032'), 'feature/US-0000032')
+for (const bad of ['--upload-pack=x', '-c', 'a..b', 'a//b', 'a/', 'x.lock', 'a b', 'a;b']) {
+  assert.throws(() => gitRef(bad), isInput, `gitRef should reject ${bad}`)
+}
+const seen: string[] = []
+setExecutor((bin) => { seen.push(bin); return { code: 0, stdout: '', stderr: '' } })
+assert.throws(() => run('bash', ['-c', 'echo pwned']), isInput)
+assert.throws(() => run('/tmp/evil/sf', ['--version']), isInput)
+assert.throws(() => run('git', ['status', 'a\0b']), isInput)
+assert.equal(which('evil-binary'), false)
+run('git', ['status'])
+assert.deepEqual(seen, ['git'])
+resetExecutor()
+
+// ---- Log injection / output encoding (CWE-117, CWE-116)
+assert.equal(clean('ok\x1b[31mred\x1b[0m'), 'okred')
+assert.equal(clean('a\x1b]0;title\x07b'), 'ab')
+assert.ok(!clean('x\u0000\u0007\u2028y').match(/[\u0000\u0007\u2028]/))
+assert.equal(cleanLine('line1\n✔ Fake success line'), 'line1 ✔ Fake success line')
+assert.equal(clean('x'.repeat(5000)).length <= 4001, true)
+assert.equal(mdCell('a | b\nc'), 'a \\| b c')
+
+console.log('security: ok')

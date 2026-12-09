@@ -12,6 +12,7 @@ import { prodEnv, sourceEnv, type LoadedConfig } from '../core/config.js'
 import { canStart, log, newPhase, phase, savePlan, type Phase, type PhaseName, type Plan, type Target } from '../core/plan.js'
 import { findFieldFile, scanRepo, type Reference } from '../core/referenceFinder.js'
 import { run } from '../core/runner.js'
+import { cleanLine, isApiName, note, qualifiedField, relPath, soqlDateTime, soqlIn, soqlString, within } from '../util/safe.js'
 import { csvObjects, toCsv } from '../util/csv.js'
 import { ApprovalError, color, confirm, ensureDir, icon, notifySlack, shortId, slug, typedConfirm, writeJson } from '../util/index.js'
 import {
@@ -126,6 +127,13 @@ export function createPlan(
 }
 
 // ------------------------------------------------------------------ helpers
+/** Re-validate a target from a plan file before it is used in a query, file name or metadata. */
+export function safeTarget(t: Target): Target {
+  const v = qualifiedField(t.qualified)
+  if (v.object !== t.object || v.field !== t.field) throw new Error(`Plan target ${cleanLine(t.qualified, 120)} is inconsistent`)
+  return { ...t, ...v }
+}
+
 function ensureStory(p: Phase): Pick<Story, 'id' | 'name'> {
   if (!p.storyName && !p.storyId) throw new Error(`Phase "${p.name}" has no user story. Attach one: agentia sunset plan --attach <plan> --phase ${p.name} --story <US-...>`)
   return { id: p.storyId ?? p.storyName!, name: p.storyName ?? p.storyId! }
@@ -208,8 +216,8 @@ export async function runMigrate(d: ReleaseDeps, plan: Plan, opts: RunOptions) {
   const p = phase(plan, 'migrate')
   gate(cfg, plan, 'migrate', opts)
   begin(plan, p)
-  const t = plan.targets[0]
-  const [, into] = plan.mergeInto.split('.')
+  const t = safeTarget(plan.targets[0])
+  const into = qualifiedField(plan.mergeInto).field
   const capsule = capsuleFor(cfg, plan, t)
 
   // 1. Repoint references deterministically (From → Into)
@@ -259,7 +267,7 @@ export async function runDetach(d: ReleaseDeps, plan: Plan, opts: RunOptions) {
         continue
       }
       preserveOriginal(cfg.stateDir, capsule, cfg.root, r.file)
-      const path = join(cfg.root, r.file)
+      const path = within(cfg.root, r.file)
       const res = editor(readFileSync(path, 'utf8'), t.object, t.field)
       if (res.removed > 0) {
         writeFileSync(path, res.xml)
@@ -310,7 +318,7 @@ export async function runQuarantine(d: ReleaseDeps, plan: Plan, opts: RunOptions
     const capsule = capsuleFor(cfg, plan, t)
     for (const f of permissionFiles) {
       preserveOriginal(cfg.stateDir, capsule, cfg.root, f)
-      const path = join(cfg.root, f)
+      const path = within(cfg.root, f)
       const current = readFileSync(path, 'utf8')
       // A permission set that never mentions the field grants nothing, so leave it untouched.
       // Profiles can carry default access, so they always get an explicit "no access" entry.
@@ -348,13 +356,13 @@ export async function runQuarantine(d: ReleaseDeps, plan: Plan, opts: RunOptions
  */
 export function enforceHidden(d: ReleaseDeps, plan: Plan, p: Phase) {
   const { cfg, sf } = d
-  const files = p.changedFiles.filter((f) => existsSync(join(cfg.root, f)))
+  const files = p.changedFiles.filter((f) => existsSync(within(cfg.root, f)))
   for (const env of cfg.environments) {
     for (const t of plan.targets) {
       let grants: string[] = []
       try {
-        const r = sf.query(env.sfAlias, `SELECT Parent.Name, Parent.Profile.Name FROM FieldPermissions WHERE Field = '${t.qualified}' AND PermissionsRead = true`)
-        grants = r.records.map((x: any) => x.Parent?.Profile?.Name ? `profile ${x.Parent.Profile.Name}` : `permission set ${x.Parent?.Name}`)
+        const r = sf.query(env.sfAlias, `SELECT Parent.Name, Parent.Profile.Name FROM FieldPermissions WHERE Field = ${soqlString(safeTarget(t).qualified)} AND PermissionsRead = true`)
+        grants = r.records.slice(0, 50).map((x: any) => (x.Parent?.Profile?.Name ? `profile ${cleanLine(x.Parent.Profile.Name, 80)}` : `permission set ${cleanLine(x.Parent?.Name, 80)}`))
       } catch (err) {
         console.log(color.dim(`${env.name}: could not check field access (${(err as Error).message.split('\n')[0]})`))
         continue
@@ -365,9 +373,9 @@ export function enforceHidden(d: ReleaseDeps, plan: Plan, p: Phase) {
       }
       console.log(color.yellow(`${icon.warn} ${env.name}: still visible via ${grants.join(', ')}; applying explicit no-access`))
       const args = ['project', 'deploy', 'start', '-o', env.sfAlias, '--ignore-conflicts', '--wait', '30', '--json']
-      for (const f of files) args.push('--source-dir', f)
+      for (const f of files) args.push('--source-dir', relPath(f, 'changed file'))
       const res = run('sf', args, { cwd: cfg.root, allowFail: true })
-      const after = sf.query(env.sfAlias, `SELECT Parent.Name FROM FieldPermissions WHERE Field = '${t.qualified}' AND PermissionsRead = true`).records.length
+      const after = sf.query(env.sfAlias, `SELECT Parent.Name FROM FieldPermissions WHERE Field = ${soqlString(safeTarget(t).qualified)} AND PermissionsRead = true`).records.length
       if (res.code === 0 && after === 0) console.log(color.green(`${icon.ok} ${env.name}: hidden (enforced)`))
       else p.manualTasks.push(`${env.name}: ${t.qualified} still readable via ${grants.join(', ')}; hide it in Setup or add those permission sets to the repo.`)
     }
@@ -379,6 +387,7 @@ export function enforceHidden(d: ReleaseDeps, plan: Plan, p: Phase) {
 export function grantArchivistAccess(d: ReleaseDeps, alias: string, targets: Target[]) {
   const ns = 'xmlns="http://soap.sforce.com/2006/04/metadata"'
   const perms = targets
+    .map(safeTarget)
     .map((t) => `    <fieldPermissions>\n        <editable>false</editable>\n        <field>${t.qualified}</field>\n        <readable>true</readable>\n    </fieldPermissions>\n`)
     .join('')
   const dir = join(tmpdir(), `sunset-archivist-${Date.now()}`)
@@ -404,24 +413,27 @@ export async function watchQuarantine(d: ReleaseDeps, plan: Plan, opts: { signal
     q.signals = []
     q.watchFrom = new Date().toISOString() // resolved: from now on only new use counts
   }
-  if (opts.signal) q.signals.push({ at: new Date().toISOString(), kind: 'manual', detail: opts.signal })
+  if (opts.signal) q.signals.push({ at: new Date().toISOString(), kind: 'manual', detail: note(opts.signal) })
+  if (q.signals.length > 200) q.signals = q.signals.slice(-200)
 
   const prod = prodEnv(cfg)
-  const since = (q.watchFrom ?? q.startedAt).slice(0, 19) + 'Z'
+  const since = soqlDateTime(q.watchFrom ?? q.startedAt)
   const newSignals: string[] = []
-  for (const t of plan.targets) {
+  for (const t of plan.targets.map(safeTarget)) {
     try {
       const writes = sf.count(prod.sfAlias, `SELECT COUNT() FROM ${t.object} WHERE ${t.field} != null AND LastModifiedDate >= ${since}`)
       if (writes > 0) newSignals.push(`${writes} record(s) with ${t.qualified} set were modified since quarantine began.`)
     } catch (err) {
       console.log(color.dim(`Write check skipped for ${t.qualified}: ${(err as Error).message.split('\n')[0]}`))
     }
-    const reports = scanRepo(cfg.root, t.qualified).references.filter((r) => r.kind === 'Report').map((r) => r.file.split('/').pop()!.replace('.report-meta.xml', ''))
+    const reports = scanRepo(cfg.root, t.qualified)
+      .references.filter((r) => r.kind === 'Report')
+      .map((r) => r.file.split('/').pop()!.replace('.report-meta.xml', ''))
+      .filter(isApiName)
     if (reports.length) {
       try {
-        const list = reports.map((r) => `'${r}'`).join(',')
-        const res = sf.query(prod.sfAlias, `SELECT Name, LastRunDate FROM Report WHERE DeveloperName IN (${list}) AND LastRunDate >= ${since}`)
-        for (const r of res.records) newSignals.push(`Report "${r.Name}" (uses ${t.field}) was run on ${String(r.LastRunDate).slice(0, 10)}.`)
+        const res = sf.query(prod.sfAlias, `SELECT Name, LastRunDate FROM Report WHERE DeveloperName IN (${soqlIn(reports)}) AND LastRunDate >= ${since}`)
+        for (const r of res.records) newSignals.push(`Report "${cleanLine(r.Name, 120)}" (uses ${t.field}) was run on ${cleanLine(r.LastRunDate, 10).slice(0, 10)}.`)
       } catch {
         /* optional */
       }
@@ -445,7 +457,7 @@ export async function runArchive(d: ReleaseDeps, plan: Plan, opts: RunOptions & 
   // Quarantine hides the field from everyone, including the admin running Sunset. Give only the running user
   // read-only access through a dedicated permission set so the data can be backed up.
   for (const env of envs) grantArchivistAccess(d, env.sfAlias, plan.targets)
-  for (const t of plan.targets) {
+  for (const t of plan.targets.map(safeTarget)) {
     const capsule = capsuleFor(cfg, plan, t)
     for (const env of envs) {
       const expected = sf.count(env.sfAlias, `SELECT COUNT() FROM ${t.object} WHERE ${t.field} != null`)
@@ -529,7 +541,7 @@ export async function runRetire(d: ReleaseDeps, plan: Plan, opts: RunOptions & {
   for (const t of plan.targets) {
     const capsule = loadCapsule(cfg.stateDir, plan.capsules[t.qualified])
     for (const f of walkRepo(cfg.root, isPermissionFile)) {
-      const path = join(cfg.root, f)
+      const path = within(cfg.root, f)
       const res = removeFieldPermission(readFileSync(path, 'utf8'), t.object, t.field)
       if (res.removed) {
         preserveOriginal(cfg.stateDir, capsule, cfg.root, f)
@@ -538,7 +550,7 @@ export async function runRetire(d: ReleaseDeps, plan: Plan, opts: RunOptions & {
       }
     }
     for (const r of scanRepo(cfg.root, t.qualified).references.filter((x: Reference) => x.kind === 'Report')) {
-      const path = join(cfg.root, r.file)
+      const path = within(cfg.root, r.file)
       const res = removeFromReport(readFileSync(path, 'utf8'), t.object, t.field)
       if (res.removed) {
         preserveOriginal(cfg.stateDir, capsule, cfg.root, r.file)
@@ -562,7 +574,7 @@ export async function runRetire(d: ReleaseDeps, plan: Plan, opts: RunOptions & {
       const f = findFieldFile(cfg.root, t.object, t.field)
       if (f) {
         if (git.isRepo()) git.remove([f])
-        if (existsSync(join(cfg.root, f))) unlinkSync(join(cfg.root, f))
+        if (existsSync(within(cfg.root, f))) unlinkSync(within(cfg.root, f))
         changed.add(f)
       }
     }
@@ -585,7 +597,7 @@ export async function runRetire(d: ReleaseDeps, plan: Plan, opts: RunOptions & {
     p.manualTasks.push('Path C: make sure the field definition is also removed from every environment branch in Git (use Copado Destructive Changes or merge this commit), so it is not redeployed later.')
     if (!opts.noCommit && p.changedFiles.length) {
       try {
-        await commitToStory(d, ensureStory(p), message, p.changedFiles.filter((f) => existsSync(join(cfg.root, f))))
+        await commitToStory(d, ensureStory(p), message, p.changedFiles.filter((f) => existsSync(within(cfg.root, f))))
       } catch (err) {
         p.manualTasks.push(`Commit repo cleanup manually: ${(err as Error).message.split('\n')[0]}`)
       }
@@ -597,7 +609,7 @@ export async function runRetire(d: ReleaseDeps, plan: Plan, opts: RunOptions & {
       cfg.commitMode = 'git'
     }
     p.changedFiles = [...changed]
-    await shipPhase(d, plan, p, p.changedFiles.filter((f) => existsSync(join(cfg.root, f)) || path === 'B'), message, opts, path === 'A' ? deletions : [])
+    await shipPhase(d, plan, p, p.changedFiles.filter((f) => existsSync(within(cfg.root, f)) || path === 'B'), message, opts, path === 'A' ? deletions : [])
     if (path === 'A') {
       removeFieldFiles()
       // Copado's promotions delete the field in every DESTINATION org; the development (source) org keeps it.
@@ -653,7 +665,7 @@ export async function runRestore(d: ReleaseDeps, plan: Plan, opts: RunOptions & 
     }
     const restorePhase = newPhase('detach', cfg.environments.map((e) => e.name))
     restorePhase.title = 'Restore'
-    await commitToStory(d, story, `Sunset: restore ${plan.targets.map((t) => t.qualified).join(', ')}`, restored.filter((f) => existsSync(join(cfg.root, f))))
+    await commitToStory(d, story, `Sunset: restore ${plan.targets.map((t) => t.qualified).join(', ')}`, restored.filter((f) => existsSync(within(cfg.root, f))))
     await promoteThroughPipeline(d, story, restorePhase, { confirmPhrase: opts.confirm, yes: opts.yes })
   }
 

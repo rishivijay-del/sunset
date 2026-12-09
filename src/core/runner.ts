@@ -8,6 +8,7 @@
  * - Tests replace the executor with a fake via setExecutor().
  */
 import { spawnSync } from 'node:child_process'
+import { clean } from '../util/safe.js'
 
 export interface RunResult {
   code: number
@@ -23,8 +24,10 @@ const realExecutor: Executor = (bin, args, opts) => {
     input: opts.input,
     encoding: 'utf8',
     timeout: opts.timeoutMs ?? 10 * 60_000,
-    maxBuffer: 256 * 1024 * 1024,
+    maxBuffer: 64 * 1024 * 1024,
     env: process.env,
+    shell: false, // arguments are passed as an array, never through a shell
+    windowsHide: true,
   })
   if (r.error) return { code: 127, stdout: '', stderr: r.error.message }
   return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }
@@ -60,13 +63,17 @@ export class CommandError extends Error {
   }
 }
 
+const ALLOWED_BINS = new Set(['agentia', 'sf', 'git', 'which', 'where'])
+
 export function run(bin: string, args: string[], opts: { cwd?: string; input?: string; timeoutMs?: number; allowFail?: boolean } = {}): RunResult {
+  if (!ALLOWED_BINS.has(bin)) throw new Error(`Refusing to run unexpected program "${clean(bin, 40)}"`)
+  if (args.some((a) => typeof a !== 'string' || a.includes('\0'))) throw new Error('Refusing to run a command with an invalid argument')
   const printable = `${bin} ${args.map((a) => (/\s/.test(a) ? JSON.stringify(a.length > 80 ? a.slice(0, 77) + '...' : a) : a)).join(' ')}`
   if (verbose) process.stderr.write(`\x1b[2m$ ${redact(printable)}\x1b[0m\n`)
   const res = executor(bin, args, opts)
   if (res.code !== 0 && !opts.allowFail) {
     const detail = redact((res.stderr || res.stdout || '').trim()).slice(0, 2000)
-    throw new CommandError(`Command failed (${res.code}): ${redact(printable)}\n${detail}`, res, printable)
+    throw new CommandError(clean(`Command failed (${res.code}): ${redact(printable)}\n${detail}`, 3000), res, printable)
   }
   return res
 }
@@ -97,18 +104,19 @@ export function runJson<T = any>(bin: string, args: string[], opts: { cwd?: stri
     data = parseJson<T>(result.stdout || result.stderr)
   } catch (err) {
     if (result.code !== 0 && !opts.allowFail) {
-      throw new CommandError(`Command failed (${result.code}): ${bin} ${args[0] ?? ''} ${args[1] ?? ''}\n${redact(result.stderr || result.stdout).slice(0, 2000)}`, result, bin)
+      throw new CommandError(clean(`Command failed (${result.code}): ${bin} ${args[0] ?? ''} ${args[1] ?? ''}\n${redact(result.stderr || result.stdout).slice(0, 2000)}`, 3000), result, bin)
     }
     throw err
   }
   if (result.code !== 0 && !opts.allowFail) {
-    throw new CommandError(`Command failed (${result.code}): ${bin} ${args.slice(0, 4).join(' ')}\n${redact(JSON.stringify(data)).slice(0, 2000)}`, result, bin)
+    throw new CommandError(clean(`Command failed (${result.code}): ${bin} ${args.slice(0, 4).join(' ')}\n${redact(JSON.stringify(data)).slice(0, 2000)}`, 3000), result, bin)
   }
   return { data, result }
 }
 
 /** Is a binary available on PATH? */
 export function which(bin: string): boolean {
+  if (!ALLOWED_BINS.has(bin)) return false
   const r = executor(process.platform === 'win32' ? 'where' : 'which', [bin], {})
   return r.code === 0
 }
