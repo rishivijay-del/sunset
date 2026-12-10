@@ -75,8 +75,8 @@ console.log('logic: ok')
 // ---- Optional placeholders drop their flag when empty
 {
   const { fillTemplate: ft, DEFAULT_COMMANDS: dc } = await import('../src/core/config.ts')
-  assert.deepEqual(ft(dc.workCreate, { title: 'T', description: 'D', copadoProjectId: '', credentialId: 'a0C1' }), ['cicd', 'work', 'create', '--title', 'T', '--functional-requirements', 'D', '--source-credential', 'a0C1', '--json'])
+  assert.deepEqual(ft(dc.workCreate, { title: 'T', description: 'D', copadoProjectId: '', credentialId: 'a0Chm000000AbC1AAA' }), ['cicd', 'work', 'create', '--title', 'T', '--functional-requirements', 'D', '--source-credential', 'a0Chm000000AbC1AAA', '--json'])
   assert.deepEqual(ft(dc.workCreate, { title: 'T', description: 'D' }), ['cicd', 'work', 'create', '--title', 'T', '--functional-requirements', 'D', '--json'])
-  assert.deepEqual(ft(dc.commitCreate, { story: 'a0S1' }), ['cicd', 'work', 'commit', 'a0S1', '--cloud', '--stdin', '--wait', '--json'])
+  assert.deepEqual(ft(dc.commitCreate, { story: 'a1vhm000000AJ6DAAW' }), ['cicd', 'work', 'commit', 'a1vhm000000AJ6DAAW', '--cloud', '--stdin', '--wait', '--json'])
   console.log('templates: ok')
 }

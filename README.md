@@ -113,7 +113,7 @@ without a proven capsule. Exit code `2` means a safety gate stopped the command.
 ## Security
 
 Sunset treats every input as untrusted: command-line arguments, `.sunset.json`, plan and capsule files on disk,
-and text that comes back from Salesforce, Copado and the AI agents. Since v0.2.0:
+and text that comes back from Salesforce, Copado and the AI agents. Since v0.2.0 (extended in v0.2.1):
 
 - **No SOQL injection.** Object and field names must be valid API names, IDs must be 15/18-character Salesforce IDs,
   and every string or date literal is escaped (`src/util/safe.ts`).
@@ -124,7 +124,11 @@ and text that comes back from Salesforce, Copado and the AI agents. Since v0.2.0
 - **Validated input.** Story names, environment names, numeric flags and the whole config are checked before use.
 - **Clean output.** Terminal escape sequences and control characters are stripped from anything printed or written to
   reports, so a value from an org can't forge log lines.
-- **Bounded work.** File sizes, file counts, query lists, prompts and agent answers have upper limits.
+- **Bounded work.** File sizes, file counts, query lists, CSV rows and columns, prompts and agent answers have upper limits.
+- **Safe CSVs.** Values that a spreadsheet would run as a formula (`=`, `+`, `-`, `@`) are neutralised in any CSV a person
+  may open; files that only go back into Salesforce keep the data exactly.
+- **Typed command values.** Every value placed into an `agentia` command is checked for the kind of value it is (record ID,
+  story, metadata name, bounded text), so nothing can be read as an extra option.
 
 `test/security.test.ts` covers each of these. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 

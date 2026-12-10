@@ -189,8 +189,61 @@ export function envByName(cfg: SunsetConfig, name: string): EnvironmentConfig {
 export const sourceEnv = (cfg: SunsetConfig) => cfg.environments[0]
 export const prodEnv = (cfg: SunsetConfig) => cfg.environments.find((e) => e.isProduction) ?? cfg.environments[cfg.environments.length - 1]
 
+// ---------------------------------------------------------------- command values (CWE-78, CWE-88)
+// Commands run without a shell (argument arrays, see core/runner.ts), so shell metacharacters are inert.
+// What remains is option injection and malformed IDs, so every value is checked against the kind of
+// value its placeholder expects before it reaches the argument list.
+const ID_KEYS = new Set(['story', 'promotionId', 'credentialId', 'orgId', 'pipelineId', 'copadoProjectId'])
+const TOKEN_KEYS = new Set(['projectId', 'jobId', 'buildId', 'agent'])
+const TEXT_LIMITS: Record<string, number> = { title: 255, description: 32_000, prompt: 400_000, message: 2_000 }
+
+/** Check (and minimally normalise) one value for a command placeholder. Exported for tests and adapters. */
+export function commandValue(key: string, raw: string | number): string {
+  const v = String(raw)
+  if (/[\u0000]/.test(v)) throw new InputError(`Value for {${key}} contains a NUL byte`)
+  if (ID_KEYS.has(key)) {
+    if (key === 'story' ? !(/^US-\d{1,10}$/i.test(v) || /^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/.test(v)) : !/^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/.test(v)) {
+      throw new InputError(`Invalid value for {${key}}: "${cleanLine(v, 40)}"`)
+    }
+    return v
+  }
+  if (TOKEN_KEYS.has(key)) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(v)) throw new InputError(`Invalid value for {${key}}: "${cleanLine(v, 40)}"`)
+    return v
+  }
+  if (key === 'status') {
+    if (!/^[A-Za-z][A-Za-z ]{0,39}$/.test(v)) throw new InputError(`Invalid status "${cleanLine(v, 40)}"`)
+    return v
+  }
+  if (key === 'type') {
+    if (!/^[A-Za-z][A-Za-z0-9]{0,79}$/.test(v)) throw new InputError(`Invalid metadata type "${cleanLine(v, 40)}"`)
+    return v
+  }
+  if (key === 'name') {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.\- ]{0,254}$/.test(v)) throw new InputError(`Invalid metadata name "${cleanLine(v, 80)}"`)
+    return v
+  }
+  if (key === 'outputDir') return relPath(v, 'output folder')
+  // Free text (titles, descriptions, AI prompts): any printable text, bounded, and never read as an option.
+  const max = TEXT_LIMITS[key] ?? 1_000
+  if (v.length > max) throw new InputError(`Value for {${key}} is longer than ${max} characters`)
+  const text = v.replace(/[\u0001-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+  return text.startsWith('-') ? ` ${text}` : text
+}
+
+/** Validate every value that a command template may receive. */
+export function commandValues(values: Record<string, string | number | undefined>): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {}
+  for (const [key, v] of Object.entries(values)) {
+    if (!/^\w{1,40}$/.test(key)) throw new InputError(`Invalid placeholder name "${cleanLine(key, 40)}"`)
+    out[key] = v === undefined || v === '' ? undefined : commandValue(key, v)
+  }
+  return out
+}
+
 /** Fill {placeholders} in a command template. Missing values fail loudly (never guess IDs). */
-export function fillTemplate(template: string[], values: Record<string, string | number | undefined>): string[] {
+export function fillTemplate(template: string[], rawValues: Record<string, string | number | undefined>): string[] {
+  const values = commandValues(rawValues)
   const out: string[] = []
   for (const part of template) {
     const opt = /^\{\?(\w+)\}$/.exec(part)

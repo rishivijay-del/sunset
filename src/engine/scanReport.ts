@@ -7,7 +7,7 @@ import type { LoadedConfig } from '../core/config.js'
 import type { Plan } from '../core/plan.js'
 import { listCustomFields, scanRepo } from '../core/referenceFinder.js'
 import { ensureDir } from '../util/index.js'
-import { apiName, clean, cleanLine, isApiName, mdCell, stateId } from '../util/safe.js'
+import { apiName, clean, cleanLine, isApiName, mdCell, stateId, InputError } from '../util/safe.js'
 import { loadCapsule } from './capsule.js'
 
 export interface FieldCandidate {
@@ -39,13 +39,16 @@ export function scoreCandidate(c: Omit<FieldCandidate, 'score' | 'reason'>): { s
 }
 
 export function scanObject(cfg: LoadedConfig, object: string, opts: { sf?: Salesforce; env?: { sfAlias: string }; limit?: number }): { candidates: FieldCandidate[]; totalCustomFields: number; headroom: number } {
-  apiName(object, 'object name')
+  const safeObject = apiName(object, 'object name')
+  // SOQL can't bind an object name as a parameter, so it must be a plain identifier (letters, digits, underscores).
+  if (!/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(safeObject)) throw new InputError('Invalid object name')
+  object = safeObject
   // Field names come from file names in the repo: only valid API names are queried.
   const fields = listCustomFields(cfg.root, object).filter((f) => isApiName(f.field))
   let total: number | undefined
   if (opts.sf && opts.env) {
     try {
-      total = opts.sf.count(opts.env.sfAlias, `SELECT COUNT() FROM ${object}`)
+      total = opts.sf.count(opts.env.sfAlias, `SELECT COUNT() FROM ${safeObject}`)
     } catch {
       total = undefined
     }

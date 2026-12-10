@@ -12,7 +12,7 @@ import { prodEnv, sourceEnv, type LoadedConfig } from '../core/config.js'
 import { canStart, log, newPhase, phase, savePlan, type Phase, type PhaseName, type Plan, type Target } from '../core/plan.js'
 import { findFieldFile, scanRepo, type Reference } from '../core/referenceFinder.js'
 import { run } from '../core/runner.js'
-import { cleanLine, isApiName, note, qualifiedField, relPath, soqlDateTime, soqlIn, soqlString, within } from '../util/safe.js'
+import { cleanLine, isApiName, isSfId, note, qualifiedField, relPath, soqlDateTime, soqlIn, soqlString, within } from '../util/safe.js'
 import { csvObjects, toCsv } from '../util/csv.js'
 import { ApprovalError, color, confirm, ensureDir, icon, notifySlack, shortId, slug, typedConfirm, writeJson } from '../util/index.js'
 import {
@@ -237,7 +237,8 @@ export async function runMigrate(d: ReleaseDeps, plan: Plan, opts: RunOptions) {
     sf.exportCsv(env.sfAlias, `SELECT Id, ${t.field}, ${into} FROM ${t.object} WHERE ${t.field} != null`, file)
     const rows = csvObjects(readFileSync(file, 'utf8')).filter((r) => !r[into])
     const out = join(capsuleDir(cfg.stateDir, capsule.id), 'data', `${env.name}-migrate-upsert.csv`)
-    writeFileSync(out, toCsv([['Id', into], ...rows.map((r) => [r.Id, r[t.field]])]))
+    // Machine-to-Salesforce upload file (never opened in a spreadsheet): keep values byte-for-byte.
+    writeFileSync(out, toCsv([['Id', into], ...rows.filter((r) => isSfId(r.Id)).map((r) => [r.Id, r[t.field]])], { forUpload: true }))
     if (rows.length) sf.upsertCsv(env.sfAlias, t.object, out)
     p.notes.push(`${env.name}: copied ${rows.length} value(s) into ${into}.`)
   }

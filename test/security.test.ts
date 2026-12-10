@@ -110,4 +110,47 @@ assert.equal(cleanLine('line1\n✔ Fake success line'), 'line1 ✔ Fake success 
 assert.equal(clean('x'.repeat(5000)).length <= 4001, true)
 assert.equal(mdCell('a | b\nc'), 'a \\| b c')
 
+// ---- Re-scan findings (Armis, Dec 2026)
+{
+  const { parseCsv, toCsv, csvObjects } = await import('../src/util/csv.ts')
+  const { fillTemplate, commandValue, DEFAULT_COMMANDS: dc } = await import('../src/core/config.ts')
+
+  // CWE-770: CSV parsing is bounded
+  assert.throws(() => parseCsv('a,b\n'.repeat(10), { maxRows: 5 }), /more than 5 rows/)
+  assert.throws(() => parseCsv('x'.repeat(101), { maxChars: 100 }), /too large/)
+  assert.throws(() => parseCsv(','.repeat(600)), /columns/)
+  assert.equal(parseCsv('Id,V\n1,"a,b"\n').length, 2)
+
+  // CWE-1236 / CWE-117: formula cells are neutralised in CSVs a person may open ...
+  for (const evil of ['=HYPERLINK("http://x")', '+1+cmd', '-2+3', '@SUM(A1)', ' =1+1', '​=1']) {
+    const out = toCsv([[evil]]).trim()
+    assert.ok(out.startsWith("'") || out.startsWith(`"'`), `toCsv should neutralise ${JSON.stringify(evil)}: got ${out}`)
+  }
+  assert.equal(toCsv([['plain', 'a,b']]), 'plain,"a,b"\n')
+  // ... but a Bulk API upload file keeps the org's data exactly, and round-trips
+  const upload = toCsv([['Id', 'V'], ['001000000000001AAA', '=keep me']], { forUpload: true })
+  assert.equal(csvObjects(upload)[0].V, '=keep me')
+
+  // CWE-78 / CWE-88: every value placed into an agentia command is checked for its kind
+  assert.throws(() => fillTemplate(dc.workGet, { story: '--help' }), /Invalid value for \{story\}/)
+  assert.throws(() => fillTemplate(dc.workGet, { story: 'US-1; rm -rf ~' }), /Invalid value/)
+  assert.throws(() => fillTemplate(dc.promotionRun, { promotionId: '-x' }), /Invalid value/)
+  assert.throws(() => fillTemplate(dc.aiAsk, { prompt: 'hi', agent: '--json' }), /Invalid value for \{agent\}/)
+  assert.throws(() => fillTemplate(dc.workUpdate, { story: 'US-0000032', status: 'Done --force' }), /Invalid status/)
+  assert.throws(() => fillTemplate(dc.metadataContentGet, { type: 'CustomField', name: '--output=/etc/x', pipelineId: 'a0Whm000000JIXVEA4' }), /Invalid metadata name/)
+  assert.throws(() => fillTemplate(dc.testingLogs, { buildId: 'b1', projectId: 'p1', jobId: 'j1', outputDir: '../../etc' }), /Unsafe/)
+  assert.throws(() => commandValue('title', 'x'.repeat(256)), /longer than 255/)
+  // Free text can never become an option, and control characters are stripped
+  const args = fillTemplate(dc.workCreate, { title: '--delete-everything', description: 'line1\u001b[31m\nline2' })
+  assert.equal(args[args.indexOf('--title') + 1], ' --delete-everything')
+  assert.equal(args[args.indexOf('--functional-requirements') + 1], 'line1[31m\nline2')
+  // CWE-74: scan refuses an object name that would change the SOQL
+  const { scanObject } = await import('../src/engine/scanReport.ts')
+  for (const evil of ['Account LIMIT 1', 'Account WHERE Id != null', 'Account; X', '']) {
+    assert.throws(() => scanObject({ root } as any, evil, {}), isInput, `scanObject should reject ${evil}`)
+  }
+  // Normal values pass unchanged
+  assert.deepEqual(fillTemplate(dc.workGet, { story: 'US-0000032' }), ['cicd', 'work', 'get', 'US-0000032', '--json'])
+}
+
 console.log('security: ok')

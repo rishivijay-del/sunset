@@ -3,7 +3,7 @@
  * through here, using the command templates from .sunset.json.
  * Covers all three Copado API surfaces: CI/CD, AI, and Robotic Testing.
  */
-import { fillTemplate, type SunsetConfig } from '../core/config.js'
+import { fillTemplate, type SunsetConfig, commandValues } from '../core/config.js'
 import { runJson, run } from '../core/runner.js'
 import { pick, resultOf, rowsOf } from '../util/index.js'
 import { clean, cleanLine, isSfId, sfId, storyRef } from '../util/safe.js'
@@ -42,7 +42,10 @@ export class Agentia {
   private cmd(key: string, values: Record<string, string | number | undefined> = {}, opts: { input?: string; allowFail?: boolean; timeoutMs?: number } = {}) {
     const template = this.cfg.commands[key]
     if (!template) throw new Error(`No command template "${key}" in config`)
-    const args = fillTemplate(template, { pipelineId: this.cfg.pipelineId, ...values })
+    // Every value is checked for the kind of value its placeholder expects (IDs, names, bounded text),
+    // and runJson passes the result as an argument array with no shell.
+    const safeValues = commandValues({ pipelineId: this.cfg.pipelineId, ...values })
+    const args = fillTemplate(template, safeValues)
     // Retry transient Copado gateway errors (HTTP 5xx) a few times before giving up.
     for (let attempt = 1; ; attempt++) {
       try {
