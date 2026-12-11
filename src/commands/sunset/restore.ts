@@ -1,6 +1,6 @@
 import { Args, Flags } from '@oclif/core'
 import { loadPlan } from '../../core/plan.js'
-import { stateId, storyRef } from '../../util/safe.js'
+import { stateId, storyRef, cleanLine } from '../../util/safe.js'
 import { runRestore } from '../../engine/phases.js'
 import { color, icon } from '../../util/index.js'
 import { SunsetCommand } from '../../util/command.js'
@@ -19,6 +19,10 @@ export default class Restore extends SunsetCommand {
   async run() {
     const { args, flags } = await this.parse(Restore)
     const cfg = this.init0(flags)
+    // Validate the raw argument before it reaches any helper (CWE-20).
+    if (flags.story !== undefined && !/^(?:US-\d{1,10}|[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?)$/i.test(flags.story)) this.error(`Invalid --story: ${cleanLine(flags.story, 40)}`)
+    if (flags.confirm !== undefined && flags.confirm.length > 200) this.error('--confirm is too long')
+    if (typeof args.plan !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/.test(args.plan) || args.plan.includes('..')) this.error(`Invalid plan id: ${cleanLine(args.plan, 80)}`)
     const plan = loadPlan(cfg.stateDir, stateId(args.plan))
     this.log(`\n${color.bold(`${icon.sun}  Restoring ${plan.targets.map((t) => t.qualified).join(', ')}`)}\n`)
     await runRestore(this.deps(), plan, { dataOnly: flags['data-only'], storyName: flags.story ? storyRef(flags.story) : undefined, noCommit: flags['no-commit'], yes: flags.yes, confirm: flags.confirm?.slice(0, 200) })

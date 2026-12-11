@@ -1,6 +1,6 @@
 import { Args, Flags } from '@oclif/core'
 import { loadPlan } from '../../core/plan.js'
-import { stateId } from '../../util/safe.js'
+import { stateId, cleanLine } from '../../util/safe.js'
 import { watchQuarantine } from '../../engine/phases.js'
 import { color, daysBetween, icon } from '../../util/index.js'
 import { SunsetCommand } from '../../util/command.js'
@@ -16,6 +16,9 @@ export default class Watch extends SunsetCommand {
   async run() {
     const { args, flags } = await this.parse(Watch)
     const cfg = this.init0(flags)
+    // Validate raw arguments before they reach any helper (CWE-20).
+    if (flags.signal !== undefined && (flags.signal.length > 500 || !flags.signal.trim())) this.error('--signal must be 1 to 500 characters')
+    if (typeof args.plan !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/.test(args.plan) || args.plan.includes('..')) this.error(`Invalid plan id: ${cleanLine(args.plan, 80)}`)
     const plan = loadPlan(cfg.stateDir, stateId(args.plan))
     const q = await watchQuarantine(this.deps(), plan, { signal: flags.signal, clear: flags.clear })
     const left = daysBetween(new Date(), new Date(q.endsAt))

@@ -5,8 +5,8 @@
  * CLI version uses different flag names you fix it in .sunset.json, not in code.
  * Placeholders like {story} are filled in at run time.
  */
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { cleanLine, envName, gitRef, InputError, intInRange, orgAlias, relPath, sfId, soqlDateTime, within } from '../util/safe.js'
 
 export interface EnvironmentConfig {
@@ -109,9 +109,31 @@ export interface LoadedConfig extends SunsetConfig {
   configPath?: string
 }
 
+/**
+ * The config file to read: .sunset.json in the project folder, or an explicit --config path that must be a
+ * .json file inside that same folder. Symlinks are resolved first, so a link can't point outside it (CWE-22).
+ */
+export function configPathWithin(cwd: string, explicitPath?: string): string {
+  const projectRoot = realpathSync(resolve(cwd))
+  if (explicitPath === undefined) {
+    const def = join(projectRoot, '.sunset.json')
+    if (!existsSync(def)) return def
+    const real = realpathSync(def)
+    const rel = relative(projectRoot, real)
+    if (rel.startsWith('..') || isAbsolute(rel)) throw new InputError('.sunset.json must not link outside the project folder')
+    return real
+  }
+  if (typeof explicitPath !== 'string' || explicitPath.includes('\0') || !/\.json$/i.test(explicitPath)) throw new InputError('--config must point to a .json file')
+  const candidate = resolve(projectRoot, explicitPath)
+  if (!existsSync(candidate)) throw new InputError(`--config file not found: ${cleanLine(explicitPath, 160)}`)
+  const real = realpathSync(candidate)
+  const rel = relative(projectRoot, real)
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new InputError('--config must be a file inside the project folder')
+  return real
+}
+
 export function loadConfig(cwd = process.cwd(), explicitPath?: string): LoadedConfig {
-  if (explicitPath !== undefined && (!/\.json$/i.test(explicitPath) || explicitPath.includes('\0'))) throw new InputError('--config must point to a .json file')
-  const path = explicitPath ? resolve(explicitPath) : join(resolve(cwd), '.sunset.json')
+  const path = configPathWithin(cwd, explicitPath)
   let user: Partial<SunsetConfig> = {}
   if (existsSync(path)) {
     if (statSync(path).size > 1024 * 1024) throw new InputError(`${path} is larger than 1 MB`)

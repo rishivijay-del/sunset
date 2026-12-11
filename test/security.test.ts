@@ -153,4 +153,42 @@ assert.equal(mdCell('a | b\nc'), 'a \\| b c')
   assert.deepEqual(fillTemplate(dc.workGet, { story: 'US-0000032' }), ['cicd', 'work', 'get', 'US-0000032', '--json'])
 }
 
+// ---- Second re-scan (Armis, Dec 2026)
+{
+  const { symlinkSync, mkdirSync: mk, writeFileSync: wf } = await import('node:fs')
+  const { configPathWithin } = await import('../src/core/config.ts')
+  const { capLimit, parseCsv } = await import('../src/util/csv.ts')
+
+  // CWE-22: --config must be a .json file inside the project folder, even through a symlink
+  const proj = mkdtempSync(join(tmpdir(), 'sunset-proj-'))
+  const outside = mkdtempSync(join(tmpdir(), 'sunset-out-'))
+  wf(join(outside, 'secret.json'), '{}')
+  mk(join(proj, 'cfg'), { recursive: true })
+  wf(join(proj, 'cfg', 'team.json'), '{}')
+  assert.ok(configPathWithin(proj, 'cfg/team.json').endsWith(join('cfg', 'team.json')))
+  assert.throws(() => configPathWithin(proj, join(outside, 'secret.json')), /inside the project/)
+  assert.throws(() => configPathWithin(proj, '../' + outside.split(/[\\/]/).pop() + '/secret.json'), /inside the project/)
+  assert.throws(() => configPathWithin(proj, 'missing.json'), /not found/)
+  assert.throws(() => configPathWithin(proj, 'cfg/team.txt'), /\.json/)
+  try {
+    symlinkSync(join(outside, 'secret.json'), join(proj, 'link.json'))
+    assert.throws(() => configPathWithin(proj, 'link.json'), /inside the project/)
+    symlinkSync(join(outside, 'secret.json'), join(proj, '.sunset.json'))
+    assert.throws(() => configPathWithin(proj), /outside the project/)
+  } catch (e) {
+    if (!(e instanceof Error) || !/EPERM|EACCES/.test(String((e as any).code))) throw e // no symlink rights on this OS
+  }
+
+  // CWE-770: caller-supplied limits can only lower the hard maximums
+  assert.equal(capLimit(Number.MAX_SAFE_INTEGER, 500), 500)
+  assert.equal(capLimit(Infinity, 500), 500)
+  assert.equal(capLimit(-1, 500), 500)
+  assert.equal(capLimit(NaN, 500), 500)
+  assert.equal(capLimit(10.9, 500), 10)
+  assert.throws(() => parseCsv(','.repeat(600), { maxColumns: 1e9 }), /columns/)
+  assert.ok(clean('x'.repeat(1_200_000), 1e12).length <= 1_000_001)
+  assert.equal(soqlIn(Array.from({ length: 900 }, (_, i) => `v${i}`), 1e9).split(',').length, 500)
+  assert.ok(note('y'.repeat(5000), 1e9).length <= 2_001)
+}
+
 console.log('security: ok')

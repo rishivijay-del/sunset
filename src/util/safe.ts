@@ -16,7 +16,14 @@ const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/g
 
 /** Make untrusted text safe to print: no escape sequences, no control characters, bounded length. */
+/** Hard ceilings for every bounded helper below: a caller can lower a limit, never raise it (CWE-770). */
+const HARD_MAX_TEXT = 1_000_000
+const HARD_MAX_IN = 500
+const capTo = (requested: number, hardMax: number) =>
+  typeof requested === 'number' && Number.isFinite(requested) && requested >= 1 ? Math.min(Math.floor(requested), hardMax) : hardMax
+
 export function clean(value: unknown, max = 4000): string {
+  max = capTo(max, HARD_MAX_TEXT)
   const s = String(value ?? '').replace(ANSI, '').replace(/\r\n?/g, '\n').replace(CONTROL, '')
   return s.length > max ? `${s.slice(0, max)}…` : s
 }
@@ -65,6 +72,7 @@ export function soqlString(value: string): string {
 
 /** A SOQL IN-list of string literals (bounded). */
 export function soqlIn(values: string[], max = 500): string {
+  max = capTo(max, HARD_MAX_IN)
   if (!values.length) throw new InputError('Empty IN list')
   return values.slice(0, max).map(soqlString).join(',')
 }
@@ -147,6 +155,7 @@ export function within(root: string, rel: string, what = 'path'): string {
 
 /** Validate a free-text note supplied on the command line. */
 export function note(value: unknown, max = 500): string {
+  max = capTo(max, 2_000)
   const s = cleanLine(value, max).trim()
   if (!s) throw new InputError('Text must not be empty')
   return s

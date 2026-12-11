@@ -1,7 +1,7 @@
 import { Args, Flags } from '@oclif/core'
 import { loadPlan, type PhaseName } from '../../core/plan.js'
 import { envByName } from '../../core/config.js'
-import { envName, InputError, stateId } from '../../util/safe.js'
+import { envName, InputError, stateId, cleanLine } from '../../util/safe.js'
 import { runArchive, runDetach, runMigrate, runQuarantine, runRetire } from '../../engine/phases.js'
 import { color, icon } from '../../util/index.js'
 import { SunsetCommand } from '../../util/command.js'
@@ -29,6 +29,11 @@ export default class Execute extends SunsetCommand {
     const { args, flags } = await this.parse(Execute)
     const cfg = this.init0(flags)
     const d = this.deps()
+    // Validate raw arguments before they reach any helper (CWE-20).
+    if (flags['until-env'] !== undefined && !/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,59}$/.test(flags['until-env'])) this.error(`Invalid --until-env: ${cleanLine(flags['until-env'], 60)}`)
+    if (flags.envs !== undefined && !flags.envs.split(',').every((s) => /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,59}$/.test(s.trim()))) this.error(`Invalid --envs: ${cleanLine(flags.envs, 120)}`)
+    if (flags.confirm !== undefined && flags.confirm.length > 200) this.error('--confirm is too long')
+    if (typeof args.plan !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/.test(args.plan) || args.plan.includes('..')) this.error(`Invalid plan id: ${cleanLine(args.plan, 80)}`)
     const plan = loadPlan(cfg.stateDir, stateId(args.plan))
     if (flags['until-env']) envByName(cfg, envName(flags['until-env']))
     const envs = flags.envs?.split(',').map((s) => envByName(cfg, envName(s.trim())).name)

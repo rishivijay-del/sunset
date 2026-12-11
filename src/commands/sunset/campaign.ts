@@ -21,8 +21,9 @@ export default class Campaign extends SunsetCommand {
   async run() {
     const { args, flags } = await this.parse(Campaign)
     const cfg = this.init0(flags)
+    // Validate the raw argument before it reaches any helper (CWE-20).
+    if (typeof args.object !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(args.object)) this.error(`Invalid object name: ${cleanLine(args.object, 80)}`)
     const object = apiName(args.object, 'object name')
-    if (!/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(object)) this.error(`Invalid object name: ${object}`)
     intInRange(flags.top, 1, 50, '--top')
     intInRange(flags['min-score'], 0, 100, '--min-score')
     const requested = flags.fields ? flags.fields.split(',').map((f) => f.trim()).filter(Boolean) : []

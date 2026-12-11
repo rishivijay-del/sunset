@@ -1,7 +1,7 @@
 import { Args, Flags } from '@oclif/core'
 import { investigate } from '../../engine/investigator.js'
 import { envByName } from '../../core/config.js'
-import { envName, qualifiedField } from '../../util/safe.js'
+import { envName, qualifiedField, cleanLine } from '../../util/safe.js'
 import { color, icon, table } from '../../util/index.js'
 import { SunsetCommand } from '../../util/command.js'
 
@@ -22,6 +22,9 @@ export default class Investigate extends SunsetCommand {
   async run() {
     const { args, flags } = await this.parse(Investigate)
     const cfg = this.init0(flags)
+    // Validate raw arguments before they reach any helper (CWE-20).
+    if (typeof args.field !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,79}\.[A-Za-z][A-Za-z0-9_]{0,76}__c$/.test(args.field)) this.error(`Invalid field: ${cleanLine(args.field, 120)} (expected Object.Field__c)`)
+    if (flags.env !== undefined && !/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,59}$/.test(flags.env)) this.error(`Invalid --env: ${cleanLine(flags.env, 60)}`)
     const inv = investigate(cfg, qualifiedField(args.field).qualified, { offline: flags.offline, skipOracle: flags['skip-oracle'], usageEnv: flags.env ? envByName(cfg, envName(flags.env)).name : undefined })
     if (flags.json) return this.log(JSON.stringify(inv, null, 2))
 

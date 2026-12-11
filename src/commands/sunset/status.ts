@@ -1,6 +1,6 @@
 import { Args } from '@oclif/core'
 import { listPlans, loadPlan } from '../../core/plan.js'
-import { stateId } from '../../util/safe.js'
+import { stateId, cleanLine } from '../../util/safe.js'
 import { color, icon } from '../../util/index.js'
 import { SunsetCommand } from '../../util/command.js'
 
@@ -19,6 +19,8 @@ export default class Status extends SunsetCommand {
       for (const p of plans) this.log(`${p.id}  ${p.targets.map((t) => t.qualified).join(', ')}  ${p.phases.map((x) => `${x.name}:${paint(x.status)}`).join(' ')}`)
       return
     }
+    // Validate the raw argument before it reaches any helper (CWE-20).
+    if (typeof args.plan !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/.test(args.plan) || args.plan.includes('..')) this.error(`Invalid plan id: ${cleanLine(args.plan, 80)}`)
     const plan = loadPlan(cfg.stateDir, stateId(args.plan))
     this.log(`\n${color.bold(`${icon.sun}  ${plan.id}`)} (${plan.kind}) ${plan.targets.map((t) => `${t.qualified} [${t.verdict ?? '?'}]`).join(', ')}\n`)
     for (const p of plan.phases) {

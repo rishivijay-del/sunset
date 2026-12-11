@@ -2,7 +2,7 @@ import { Args, Flags } from '@oclif/core'
 import { readFileSync } from 'node:fs'
 import { Agentia } from '../../adapters/agentia.js'
 import { loadPlan } from '../../core/plan.js'
-import { stateId } from '../../util/safe.js'
+import { stateId, cleanLine } from '../../util/safe.js'
 import { writeReport } from '../../engine/scanReport.js'
 import { icon } from '../../util/index.js'
 import { SunsetCommand } from '../../util/command.js'
@@ -18,6 +18,8 @@ export default class Report extends SunsetCommand {
   async run() {
     const { args, flags } = await this.parse(Report)
     const cfg = this.init0(flags)
+    // Validate the raw argument before it reaches any helper (CWE-20).
+    if (typeof args.plan !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/.test(args.plan) || args.plan.includes('..')) this.error(`Invalid plan id: ${cleanLine(args.plan, 80)}`)
     const plan = loadPlan(cfg.stateDir, stateId(args.plan))
     const file = writeReport(cfg, plan, new Agentia(cfg), flags.ai)
     if (flags.print) this.log(readFileSync(file, 'utf8'))

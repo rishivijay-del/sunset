@@ -2,7 +2,7 @@ import { Args, Flags } from '@oclif/core'
 import { Agentia } from '../../adapters/agentia.js'
 import { listPlans, loadPlan, log, phase, savePlan, type PhaseName } from '../../core/plan.js'
 import { investigate } from '../../engine/investigator.js'
-import { qualifiedField, stateId, storyRef } from '../../util/safe.js'
+import { qualifiedField, stateId, storyRef, cleanLine } from '../../util/safe.js'
 import { createPlan } from '../../engine/phases.js'
 import { color, icon } from '../../util/index.js'
 import { SunsetCommand } from '../../util/command.js'
@@ -37,6 +37,9 @@ export default class PlanCmd extends SunsetCommand {
     }
     if (flags.attach) {
       if (!flags.phase || !flags.story) this.error('--attach needs --phase and --story')
+      // Validate raw values before they reach any helper (CWE-20).
+      if (!/^(?:US-\d{1,10}|[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?)$/i.test(flags.story)) this.error(`Invalid --story: ${cleanLine(flags.story, 40)}`)
+    if (typeof flags.attach !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/.test(flags.attach) || flags.attach.includes('..')) this.error(`Invalid plan id: ${cleanLine(flags.attach, 80)}`)
       storyRef(flags.story)
       const plan = loadPlan(cfg.stateDir, stateId(flags.attach))
       const p = phase(plan, flags.phase as PhaseName)
@@ -47,8 +50,12 @@ export default class PlanCmd extends SunsetCommand {
       return this.log(`${icon.ok} ${flags.story} attached to ${p.name} of ${plan.id}`)
     }
 
-    const fields = (argv as string[]).map((f) => qualifiedField(f).qualified)
-    if (fields.length > 50) this.error('A plan holds at most 50 fields')
+    const rawFields = argv as string[]
+    if (rawFields.length > 50) this.error('A plan holds at most 50 fields')
+    for (const v of [...rawFields, ...(flags['merge-into'] ? [flags['merge-into']] : [])]) {
+      if (typeof v !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,79}\.[A-Za-z][A-Za-z0-9_]{0,76}__c$/.test(v)) this.error(`Invalid field: ${cleanLine(v, 120)} (expected Object.Field__c)`)
+    }
+    const fields = rawFields.map((f) => qualifiedField(f).qualified)
     if (flags['merge-into']) qualifiedField(flags['merge-into'])
     if (!fields.length) this.error('Give at least one Object.Field__c')
     if (flags['merge-into'] && fields.length !== 1) this.error('A merge plan takes exactly one field to retire')

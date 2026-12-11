@@ -5,10 +5,17 @@ export const MAX_CSV_CHARS = 200 * 1024 * 1024
 export const MAX_CSV_ROWS = 2_000_000
 export const MAX_CSV_COLUMNS = 500
 
+/** A caller-supplied limit, clamped to 1..hardMax (anything invalid means hardMax). */
+export function capLimit(requested: number | undefined, hardMax: number): number {
+  if (typeof requested !== 'number' || !Number.isFinite(requested) || requested < 1) return hardMax
+  return Math.min(Math.floor(requested), hardMax)
+}
+
 export function parseCsv(text: string, limits: { maxChars?: number; maxRows?: number; maxColumns?: number } = {}): string[][] {
-  const maxChars = limits.maxChars ?? MAX_CSV_CHARS
-  const maxRows = limits.maxRows ?? MAX_CSV_ROWS
-  const maxColumns = limits.maxColumns ?? MAX_CSV_COLUMNS
+  // Callers may only tighten the limits, never raise them above the hard maximums (CWE-770).
+  const maxChars = capLimit(limits.maxChars, MAX_CSV_CHARS)
+  const maxRows = capLimit(limits.maxRows, MAX_CSV_ROWS)
+  const maxColumns = capLimit(limits.maxColumns, MAX_CSV_COLUMNS)
   if (typeof text !== 'string') throw new TypeError('CSV input must be text')
   if (text.length > maxChars) throw new Error(`CSV input too large (${text.length} characters, limit ${maxChars})`)
   const rows: string[][] = []

@@ -1,6 +1,6 @@
 import { Flags } from '@oclif/core'
 import { Git } from '../../adapters/git.js'
-import { gitRef, storyRef } from '../../util/safe.js'
+import { gitRef, storyRef, cleanLine } from '../../util/safe.js'
 import { loadTombstones } from '../../engine/capsule.js'
 import { color, icon } from '../../util/index.js'
 import { SunsetCommand } from '../../util/command.js'
@@ -23,6 +23,9 @@ export default class Guard extends SunsetCommand {
     const tombstones = loadTombstones(cfg.stateDir)
     if (!tombstones.length) return this.log('No retired fields recorded yet.')
     const git = new Git(cfg.root, cfg.gitRemote)
+    // Validate raw values before they reach any helper (CWE-20).
+    if (flags.ref !== undefined && (!/^[A-Za-z0-9_][A-Za-z0-9._\/@-]{0,199}$/.test(flags.ref) || flags.ref.includes('..'))) this.error(`Invalid --ref: ${cleanLine(flags.ref, 80)}`)
+    if (flags.story !== undefined && !/^(?:US-\d{1,10}|[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?)$/i.test(flags.story)) this.error(`Invalid --story: ${cleanLine(flags.story, 40)}`)
     let ref = flags.ref ? gitRef(flags.ref) : undefined
     if (flags.story) {
       storyRef(flags.story)
