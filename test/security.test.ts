@@ -127,9 +127,31 @@ assert.equal(mdCell('a | b\nc'), 'a \\| b c')
     assert.ok(out.startsWith("'") || out.startsWith(`"'`), `toCsv should neutralise ${JSON.stringify(evil)}: got ${out}`)
   }
   assert.equal(toCsv([['plain', 'a,b']]), 'plain,"a,b"\n')
-  // ... but a Bulk API upload file keeps the org's data exactly, and round-trips
-  const upload = toCsv([['Id', 'V'], ['001000000000001AAA', '=keep me']], { forUpload: true })
-  assert.equal(csvObjects(upload)[0].V, '=keep me')
+  // ... always: there is no option to turn the protection off
+  assert.equal(toCsv([['Id', 'V'], ['001000000000001AAA', '=keep me']]).includes(",'=keep me"), true)
+  assert.equal(csvObjects(toCsv([['a'], ['b']])).length, 1)
+
+  // Values that must reach Salesforce exactly go as JSON on stdin, 200 per composite call
+  {
+    const { Salesforce } = await import('../src/adapters/salesforce.ts')
+    const calls: { args: string[]; input?: string }[] = []
+    setExecutor((bin, a, o) => {
+      calls.push({ args: a, input: o.input })
+      const n = JSON.parse(o.input ?? '{"records":[]}').records.length
+      return { code: 0, stderr: '', stdout: JSON.stringify(Array.from({ length: n }, () => ({ success: true }))) }
+    })
+    const rows = Array.from({ length: 450 }, (_, i) => ({ id: `001hm00000${String(i).padStart(5, '0')}AAA`.slice(0, 18), value: i % 2 ? '=SUM(A1)' : '-5' }))
+    assert.equal(new Salesforce().updateFieldValues('sunset-dev1', 'Account', 'Zone__c', rows, '62.0'), 450)
+    assert.equal(calls.length, 3)
+    assert.deepEqual(calls[0].args.slice(0, 4), ['api', 'request', 'rest', '/services/data/v62.0/composite/sobjects'])
+    const body = JSON.parse(calls[0].input!)
+    assert.equal(body.records[1].Zone__c, '=SUM(A1)') // exact, not neutralised
+    assert.throws(() => new Salesforce().updateFieldValues('sunset-dev1', 'Account WHERE', 'Zone__c', rows, '62.0'), isInput)
+    assert.throws(() => new Salesforce().updateFieldValues('--x', 'Account', 'Zone__c', rows, '62.0'), isInput)
+    setExecutor(() => ({ code: 0, stderr: '', stdout: '[{"success":false}]' }))
+    assert.throws(() => new Salesforce().updateFieldValues('sunset-dev1', 'Account', 'Zone__c', rows.slice(0, 1), '62.0'), /rejected/)
+    resetExecutor()
+  }
 
   // CWE-78 / CWE-88: every value placed into an agentia command is checked for its kind
   assert.throws(() => fillTemplate(dc.workGet, { story: '--help' }), /Invalid value for \{story\}/)
@@ -189,6 +211,14 @@ assert.equal(mdCell('a | b\nc'), 'a \\| b c')
   assert.ok(clean('x'.repeat(1_200_000), 1e12).length <= 1_000_001)
   assert.equal(soqlIn(Array.from({ length: 900 }, (_, i) => `v${i}`), 1e9).split(',').length, 500)
   assert.ok(note('y'.repeat(5000), 1e9).length <= 2_001)
+}
+
+// ---- Third re-scan: --signal allowlist (same pattern as the watch command)
+{
+  const SIGNAL = /^[\p{L}\p{N} _.,:;!?'"()\/&@#%+-]{1,500}$/u
+  assert.ok(SIGNAL.test('Sales Ops: our APAC territory report still needs Market Zone'))
+  assert.ok(SIGNAL.test('Finance (Zoë) asked for this field — 50% of reports?'.replace('—', '-')))
+  for (const bad of ['a\u001b[31mred', 'x\ny', '<script>', '`rm -rf`', '$(id)', 'a|b', 'a{b}', 'tab\there']) assert.ok(!SIGNAL.test(bad), bad)
 }
 
 console.log('security: ok')

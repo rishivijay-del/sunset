@@ -55,19 +55,18 @@ export function parseCsv(text: string, limits: { maxChars?: number; maxRows?: nu
 /** A cell a spreadsheet would run as a formula: starts (after spaces/invisible characters) with = + - @ or a tab/CR. */
 const FORMULA_START = /^[\s\u200B-\u200D\uFEFF]*[=+\-@\t\r]/
 
+/** True when a spreadsheet would run this value as a formula. */
+export const looksLikeFormula = (v: string) => FORMULA_START.test(v)
+
 /**
- * Serialise rows as CSV.
- *
- * By default every cell that a spreadsheet would treat as a formula is prefixed with a single quote, so a value
- * that came from an org can't run when someone opens the file in Excel or Sheets (CSV/formula injection).
- *
- * `forUpload: true` is only for files that go straight back into Salesforce through the Bulk API and are never
- * opened by a person: there the quote would change the stored data, and Salesforce never evaluates formulas.
- * Those files are written under .sunset/ (git-ignored) and the values are still quoted correctly.
+ * Serialise rows as CSV. Every cell that a spreadsheet would treat as a formula is always prefixed with a single
+ * quote, so a value that came from an org can't run when someone opens the file (CSV/formula injection, CWE-1236).
+ * There is deliberately no option to turn this off: values that must reach Salesforce unchanged are sent as JSON
+ * instead (see Salesforce.updateFieldValues).
  */
-export function toCsv(rows: string[][], opts: { forUpload?: boolean } = {}): string {
+export function toCsv(rows: string[][]): string {
   if (rows.length > MAX_CSV_ROWS) throw new Error(`CSV has more than ${MAX_CSV_ROWS} rows`)
-  const neutralise = (v: string) => (!opts.forUpload && FORMULA_START.test(v) ? `'${v}` : v)
+  const neutralise = (v: string) => (FORMULA_START.test(v) ? `'${v}` : v)
   const q = (raw: string) => {
     const v = neutralise(String(raw ?? ''))
     return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v

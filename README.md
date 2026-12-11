@@ -113,7 +113,7 @@ without a proven capsule. Exit code `2` means a safety gate stopped the command.
 ## Security
 
 Sunset treats every input as untrusted: command-line arguments, `.sunset.json`, plan and capsule files on disk,
-and text that comes back from Salesforce, Copado and the AI agents. Since v0.2.0 (extended in v0.2.1 and v0.2.2):
+and text that comes back from Salesforce, Copado and the AI agents. Since v0.2.0 (extended in v0.2.1 to v0.2.3):
 
 - **No SOQL injection.** Object and field names must be valid API names, IDs must be 15/18-character Salesforce IDs,
   and every string or date literal is escaped (`src/util/safe.ts`).

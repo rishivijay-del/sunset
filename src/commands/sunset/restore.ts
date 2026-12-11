@@ -21,7 +21,8 @@ export default class Restore extends SunsetCommand {
     const cfg = this.init0(flags)
     // Validate the raw argument before it reaches any helper (CWE-20).
     if (flags.story !== undefined && !/^(?:US-\d{1,10}|[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?)$/i.test(flags.story)) this.error(`Invalid --story: ${cleanLine(flags.story, 40)}`)
-    if (flags.confirm !== undefined && flags.confirm.length > 200) this.error('--confirm is too long')
+    // A confirmation phrase is words like "PROMOTE US-0000032 TO Production-SFP": letters, digits, spaces and _ . -
+    if (flags.confirm !== undefined && !/^[A-Za-z0-9 _.-]{1,200}$/.test(flags.confirm)) this.error('--confirm may only contain letters, digits, spaces and _ . - (up to 200 characters)')
     if (typeof args.plan !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/.test(args.plan) || args.plan.includes('..')) this.error(`Invalid plan id: ${cleanLine(args.plan, 80)}`)
     const plan = loadPlan(cfg.stateDir, stateId(args.plan))
     this.log(`\n${color.bold(`${icon.sun}  Restoring ${plan.targets.map((t) => t.qualified).join(', ')}`)}\n`)

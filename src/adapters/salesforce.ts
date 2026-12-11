@@ -70,6 +70,33 @@ export class Salesforce {
     }).data
   }
 
+  /**
+   * Set one field on many records through the REST composite API (200 per call), with the values as JSON on stdin.
+   * Used for values that must arrive byte-for-byte and so can't travel in a formula-neutralised CSV.
+   */
+  updateFieldValues(alias: string, object: string, field: string, rows: { id: string; value: string }[], apiVersion: string): number {
+    const obj = apiName(object, 'object name')
+    const fld = apiName(field, 'field name')
+    const target = orgAlias(alias)
+    if (!/^\d{2}\.\d$/.test(apiVersion)) throw new Error('Invalid API version')
+    if (rows.length > 100_000) throw new Error('Too many records for one update')
+    let updated = 0
+    for (let i = 0; i < rows.length; i += 200) {
+      const records = rows.slice(i, i + 200).map((r) => ({ attributes: { type: obj }, id: sfId(r.id), [fld]: String(r.value).slice(0, 131_072) }))
+      const res = runJson<any>(this.bin, ['api', 'request', 'rest', `/services/data/v${apiVersion}/composite/sobjects`, '--method', 'PATCH', '--body', '-', '-o', target], {
+        input: JSON.stringify({ allOrNone: false, records }),
+        timeoutMs: 10 * 60_000,
+      }).data
+      const results: any[] = Array.isArray(res) ? res : Array.isArray(res?.result) ? res.result : []
+      const failed = results.filter((x) => !x?.success)
+      if (results.length !== records.length || failed.length) {
+        throw new Error(`Salesforce rejected ${failed.length || records.length} of ${records.length} update(s) for ${obj}.${fld}`)
+      }
+      updated += records.length
+    }
+    return updated
+  }
+
   /** Check-only deploy with a post-destructive manifest: Salesforce tells us every blocker. */
   validateDestructive(alias: string, members: { type: string; name: string }[], apiVersion: string, testLevel = ''): DeployOutcome {
     const dir = writeDestructiveManifests(members, apiVersion)

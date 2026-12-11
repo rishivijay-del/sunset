@@ -12,8 +12,8 @@ import { prodEnv, sourceEnv, type LoadedConfig } from '../core/config.js'
 import { canStart, log, newPhase, phase, savePlan, type Phase, type PhaseName, type Plan, type Target } from '../core/plan.js'
 import { findFieldFile, scanRepo, type Reference } from '../core/referenceFinder.js'
 import { run } from '../core/runner.js'
-import { cleanLine, isApiName, isSfId, note, qualifiedField, relPath, soqlDateTime, soqlIn, soqlString, within } from '../util/safe.js'
-import { csvObjects, toCsv } from '../util/csv.js'
+import { cleanLine, InputError, isApiName, isSfId, note, qualifiedField, relPath, soqlDateTime, soqlIn, soqlString, within } from '../util/safe.js'
+import { csvObjects, looksLikeFormula, toCsv } from '../util/csv.js'
 import { ApprovalError, color, confirm, ensureDir, icon, notifySlack, shortId, slug, typedConfirm, writeJson } from '../util/index.js'
 import {
   addTombstone,
@@ -236,10 +236,17 @@ export async function runMigrate(d: ReleaseDeps, plan: Plan, opts: RunOptions) {
     ensureDir(dirname(file))
     sf.exportCsv(env.sfAlias, `SELECT Id, ${t.field}, ${into} FROM ${t.object} WHERE ${t.field} != null`, file)
     const rows = csvObjects(readFileSync(file, 'utf8')).filter((r) => !r[into])
-    const out = join(capsuleDir(cfg.stateDir, capsule.id), 'data', `${env.name}-migrate-upsert.csv`)
-    // Machine-to-Salesforce upload file (never opened in a spreadsheet): keep values byte-for-byte.
-    writeFileSync(out, toCsv([['Id', into], ...rows.filter((r) => isSfId(r.Id)).map((r) => [r.Id, r[t.field]])], { forUpload: true }))
-    if (rows.length) sf.upsertCsv(env.sfAlias, t.object, out)
+    const valid = rows.filter((r) => isSfId(r.Id))
+    // Values a spreadsheet would treat as formulas (=, +, -, @) can't go into a CSV unchanged, because every CSV
+    // Sunset writes is formula-neutralised. Send those as JSON so Salesforce stores them exactly; the rest go in bulk.
+    const exact = valid.filter((r) => looksLikeFormula(r[t.field]))
+    const bulk = valid.filter((r) => !looksLikeFormula(r[t.field]))
+    if (bulk.length) {
+      const out = join(capsuleDir(cfg.stateDir, capsule.id), 'data', `${env.name}-migrate-upsert.csv`)
+      writeFileSync(out, toCsv([['Id', into], ...bulk.map((r) => [r.Id, r[t.field]])]))
+      sf.upsertCsv(env.sfAlias, t.object, out)
+    }
+    if (exact.length) sf.updateFieldValues(env.sfAlias, t.object, into, exact.map((r) => ({ id: r.Id, value: r[t.field] })), cfg.apiVersion)
     p.notes.push(`${env.name}: copied ${rows.length} value(s) into ${into}.`)
   }
   saveCapsule(cfg.stateDir, capsule)
@@ -414,7 +421,11 @@ export async function watchQuarantine(d: ReleaseDeps, plan: Plan, opts: { signal
     q.signals = []
     q.watchFrom = new Date().toISOString() // resolved: from now on only new use counts
   }
-  if (opts.signal) q.signals.push({ at: new Date().toISOString(), kind: 'manual', detail: note(opts.signal) })
+  if (opts.signal) {
+    // Same allowlist as the watch command: a short human note with ordinary punctuation only.
+    if (opts.signal.length > 500 || !/^[\p{L}\p{N} _.,:;!?'"()\/&@#%+-]{1,500}$/u.test(opts.signal)) throw new InputError('Signal text contains characters that are not allowed')
+    q.signals.push({ at: new Date().toISOString(), kind: 'manual', detail: note(opts.signal) })
+  }
   if (q.signals.length > 200) q.signals = q.signals.slice(-200)
 
   const prod = prodEnv(cfg)

@@ -32,7 +32,8 @@ export default class Execute extends SunsetCommand {
     // Validate raw arguments before they reach any helper (CWE-20).
     if (flags['until-env'] !== undefined && !/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,59}$/.test(flags['until-env'])) this.error(`Invalid --until-env: ${cleanLine(flags['until-env'], 60)}`)
     if (flags.envs !== undefined && !flags.envs.split(',').every((s) => /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,59}$/.test(s.trim()))) this.error(`Invalid --envs: ${cleanLine(flags.envs, 120)}`)
-    if (flags.confirm !== undefined && flags.confirm.length > 200) this.error('--confirm is too long')
+    // A confirmation phrase is words like "PROMOTE US-0000032 TO Production-SFP": letters, digits, spaces and _ . -
+    if (flags.confirm !== undefined && !/^[A-Za-z0-9 _.-]{1,200}$/.test(flags.confirm)) this.error('--confirm may only contain letters, digits, spaces and _ . - (up to 200 characters)')
     if (typeof args.plan !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/.test(args.plan) || args.plan.includes('..')) this.error(`Invalid plan id: ${cleanLine(args.plan, 80)}`)
     const plan = loadPlan(cfg.stateDir, stateId(args.plan))
     if (flags['until-env']) envByName(cfg, envName(flags['until-env']))

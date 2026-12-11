@@ -17,7 +17,10 @@ export default class Watch extends SunsetCommand {
     const { args, flags } = await this.parse(Watch)
     const cfg = this.init0(flags)
     // Validate raw arguments before they reach any helper (CWE-20).
-    if (flags.signal !== undefined && (flags.signal.length > 500 || !flags.signal.trim())) this.error('--signal must be 1 to 500 characters')
+    // A signal is a short human note: letters (any language), digits, spaces and ordinary punctuation only.
+    if (flags.signal !== undefined && (flags.signal.length > 500 || !flags.signal.trim() || !/^[\p{L}\p{N} _.,:;!?'"()\/&@#%+-]{1,500}$/u.test(flags.signal))) {
+      this.error('--signal must be 1 to 500 characters: letters, digits, spaces and ordinary punctuation (.,:;!?\'"()/&@#%+-)')
+    }
     if (typeof args.plan !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/.test(args.plan) || args.plan.includes('..')) this.error(`Invalid plan id: ${cleanLine(args.plan, 80)}`)
     const plan = loadPlan(cfg.stateDir, stateId(args.plan))
     const q = await watchQuarantine(this.deps(), plan, { signal: flags.signal, clear: flags.clear })
